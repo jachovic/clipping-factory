@@ -158,6 +158,9 @@ def publish(s: Session, submission_id: int) -> dict[str, Any]:
     if c.status != "active":
         sub.status, sub.last_error = "planned", f"campaign {c.status}; not published"
         return {"skipped": "campaign inactive"}
+    if c.budget_available_usd is not None and c.budget_available_usd < 20:
+        sub.status, sub.last_error = "planned", f"campaign budget almost spent (${c.budget_available_usd:.0f} left)"
+        return {"skipped": "budget exhausted"}
     if not account_has_capacity(s, a):
         raise RetryLater("account daily cap reached", dt.timedelta(hours=6))
     if clip.qc_report.get("decision") not in ("ready", "acceptable"):

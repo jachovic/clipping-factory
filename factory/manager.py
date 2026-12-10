@@ -17,7 +17,7 @@ from .accounts import assign_accounts
 from .config import settings
 from .growth import growth_review
 from .integrations import test_all, write_status_md
-from .models import (Approval, Campaign, Clip, Job, LedgerEntry, SourceAsset, Submission, now)
+from .models import (Approval, Campaign, Clip, Job, LedgerEntry, SocialAccount, SourceAsset, Submission, now)
 from .notify import notify
 from .ops import audit, claim_next_job, enqueue, recover_stale_jobs, run_job, run_state, session
 from .production import ingest_source
@@ -87,7 +87,7 @@ def h_inbox(s: Session, job: Job) -> dict:
                 k += 1
             f.rename(target)
             src.path = str(target)
-            enqueue(s, "produce_clip", {"campaign_id": c.id, "source_id": src.id, "n": 2},
+            enqueue(s, "produce_clip", {"campaign_id": c.id, "source_id": src.id, "n": clips_for_source(s, c, src)},
                     dedupe_key=f"produce:{c.id}:{src.id}")
             n += 1
     return {"ingested": n}
@@ -129,6 +129,15 @@ def h_fetch_source(s: Session, job: Job) -> dict:
     tmp.rename(final)
     enqueue(s, "inbox", {}, dedupe_key=f"inbox:after-fetch:{job.id}")
     return {"file": str(final), "bytes": size}
+
+
+def clips_for_source(s: Session, c: Campaign, src: SourceAsset) -> int:
+    """~1 clip per 8 minutes of source (2..6), but no more than the assigned accounts can post (2 each)."""
+    from .models import Assignment
+    by_length = max(2, min(6, round((src.duration_s or 0) / 480)))
+    accounts = s.scalar(select(func.count()).select_from(Assignment).where(
+        Assignment.campaign_id == c.id, Assignment.active)) or 1
+    return max(2, min(by_length, accounts * 2))
 
 
 def h_produce(s: Session, job: Job) -> dict:
@@ -347,6 +356,15 @@ def daily_report(s: Session) -> str:
              f"{o['usd_approved']:.2f} | withdrawable {o['usd_withdrawable']:.2f} | PAID {o['usd_paid']:.2f} | "
              f"costs {o['usd_costs']:.2f} | cash net {o['usd_net_profit_cash']:.2f}",
              f"Approvals waiting: {o['pending_approvals']} · failed jobs 24h: {o['jobs_failed_24h']}",
+             "Twoje zadania dziś: " + ", ".join(
+                 f"{n} {t}" for n, t in (
+                     (s.scalar(select(func.count()).select_from(Submission).where(Submission.status == "ready_to_publish")) or 0,
+                      "klipów do publikacji"),
+                     (s.scalar(select(func.count()).select_from(Submission).where(Submission.status == "awaiting_submission")) or 0,
+                      "linków do zgłoszenia"),
+                     (s.scalar(select(func.count()).select_from(SocialAccount).where(SocialAccount.status == "planned")) or 0,
+                      "kont do założenia"),
+                     (o["pending_approvals"], "zgód")) if n) + " (panel → Do zrobienia / Wpisz dane)",
              "Top opportunities:"]
     lines += [f" • #{t['id']} {t['name'][:50]} [{t['marketplace']}] {t['rate']} score {t['score']:.0f}" for t in top]
     return "\n".join(lines)
