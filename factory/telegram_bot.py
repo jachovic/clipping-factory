@@ -21,7 +21,7 @@ from .ops import audit, enqueue, set_flag, session
 HELP = """Commands
 /status /report /weekly /monthly /dailyplan /manager — state, reports & plans
 /campaigns /discover /opportunities /campaign <id>
-/accounts /integrations
+/accounts /integrations /siec /konta_nowe
 /production /queue /submissions
 /analytics /earnings /profit /costs /strategy /experiments
 /approve <id> /reject <id> — pending approvals
@@ -222,6 +222,24 @@ def c_state(state: str) -> Callable[[Session, list[str]], str]:
     return f
 
 
+def c_network(s: Session, a: list[str]) -> str:
+    from .network import account_health
+    rows = [r for r in account_health(s) if r["status"] != "planned"]
+    weak = sorted((r for r in rows if r["health"] < 80), key=lambda r: r["health"])
+    head = f"Sieć: {len(rows)} kont, {sum(r['posts_7d'] for r in rows)} postów w 7 dni."
+    return head + ("\n" + "\n".join(f"{r['label']} ({r['health']}): {'; '.join(r['flags'][:3])}" for r in weak[:10])
+                   if weak else "\nWszystkie konta w dobrej formie.")
+
+
+def c_new_accounts(s: Session, a: list[str]) -> str:
+    from .account_planner import NICHE_LABEL_PL
+    planned = s.scalars(select(SocialAccount).where(SocialAccount.status == "planned")).all()
+    if not planned:
+        return "Brak kont do założenia. Fabryka przygotuje kolejne przy następnym cyklu."
+    return "Do założenia (panel → 📝 Wpisz dane):\n" + "\n".join(
+        f"• {x.label}: {NICHE_LABEL_PL.get(x.niche, x.niche)} ({x.language})" for x in planned)
+
+
 COMMANDS: dict[str, Callable[[Session, list[str]], str]] = {
     "status": c_status, "report": c_manager, "campaigns": c_campaigns, "discover": c_discover,
     "opportunities": c_opps, "campaign": c_campaign, "accounts": c_accounts, "integrations": c_integrations,
@@ -232,6 +250,7 @@ COMMANDS: dict[str, Callable[[Session, list[str]], str]] = {
     "approve": c_decide("approved"), "reject": c_decide("rejected"), "help": lambda s, a: HELP,
     "start": lambda s, a: HELP, "posted": c_posted, "submitted": c_submitted, "rejected": c_rejected,
     "approved": c_approved, "paid": c_paid, "source": c_source, "weekly": c_period(7), "monthly": c_period(30),
+    "siec": c_network, "network": c_network, "konta_nowe": c_new_accounts, "newaccounts": c_new_accounts,
 }
 
 

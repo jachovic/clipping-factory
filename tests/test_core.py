@@ -484,3 +484,94 @@ def test_account_factory_plan_and_activate(s):
     s.expire_all()
     acc = s.get(SocialAccount, acc.id)
     assert acc.status == "registered" and acc.username == "musiccuts" and account_fit(acc, c)[0] > 0
+
+
+def test_network_health_and_data_entry(s):
+    from fastapi.testclient import TestClient
+    from factory.dashboard.app import app
+    from factory.models import AccountMetric
+    from factory.network import account_health, ensure_planned_pipeline
+    seed(s)
+    for i in range(4):
+        camp.upsert_campaign(s, _cd(external_id=f"mu{i}", name=f"Live performance {i}", category="Music",
+                                    platforms=["youtube"], cpm_usd=1.5, budget_available_usd=4000))
+    camp.rescore_all(s)
+    planned = ensure_planned_pipeline(s)
+    assert planned and ensure_planned_pipeline(s) == []           # idempotent once the pipeline is full
+    s.commit()
+    client = TestClient(app)
+    page = client.get("/s/data").text
+    assert "Nowe konta do założenia" in page and "Zapisz — konto założone" in page
+    acc = s.query(SocialAccount).filter(SocialAccount.status == "planned").first()
+    r = client.post(f"/data/account/{acc.id}", data={"username": "@livecuts", "profile_url": "https://youtube.com/@livecuts",
+                                                      "ck_avatar": "1", "ck_bio": "1"}, follow_redirects=False)
+    assert r.status_code == 303
+    s.expire_all()
+    acc = s.get(SocialAccount, acc.id)
+    assert acc.status == "registered" and acc.checklist["created"] and acc.checklist["avatar"]
+    client.post("/data/metrics", data={f"f_{acc.id}": "120", f"v_{acc.id}": "3400"}, follow_redirects=False)
+    s.expire_all()
+    assert s.get(SocialAccount, acc.id).followers == 120 and s.query(AccountMetric).count() == 1
+    client.post("/data/payout", data={"amount": "12,50", "marketplace": "clipster"}, follow_redirects=False)
+    s.expire_all()
+    assert s.query(LedgerEntry).filter(LedgerEntry.kind == "revenue").one().amount_usd == 12.5
+    rows = {r["label"]: r for r in account_health(s)}
+    assert "brak @nazwy" in rows["tiktok-1"]["flags"] and rows[acc.label]["status"] == "registered"
+    assert client.get("/s/network").status_code == 200
+
+
+def test_result_form_records_paid_and_rejection(s):
+    from fastapi.testclient import TestClient
+    from factory.dashboard.app import app
+    from factory.models import ComplianceRule
+    from factory.pipeline import mark_published, mark_submitted, plan_submissions
+    c, clip = _published_setup(s)
+    subs = plan_submissions(s, clip)
+    mark_published(s, subs[0], "https://www.tiktok.com/@a/video/5")
+    mark_submitted(s, subs[0])
+    s.commit()
+    client = TestClient(app)
+    assert f"#{subs[0].id}" in client.get("/s/data").text
+    client.post(f"/data/result/{subs[0].id}", data={"status": "approved", "eligible_views": "5000", "approved": "10",
+                                                    "paid": "10"}, follow_redirects=False)
+    s.expire_all()
+    x = s.get(Submission, subs[0].id)
+    assert x.status == "approved" and x.eligible_views == 5000 and x.earnings_paid_usd == 10
+    assert s.query(LedgerEntry).filter(LedgerEntry.kind == "revenue").one().amount_usd == 10
+    if len(subs) > 1:
+        mark_published(s, subs[1], "https://www.youtube.com/shorts/x")
+        mark_submitted(s, subs[1])
+        s.commit()
+        client.post(f"/data/result/{subs[1].id}", data={"status": "rejected", "category": "duration",
+                                                        "reason": "must be under 30s"}, follow_redirects=False)
+        s.expire_all()
+        assert s.query(ComplianceRule).one().check == {"type": "max_duration", "value": 30.0}
+
+
+def test_auto_migration_adds_missing_columns(tmp_path):
+    import sqlite3
+    from sqlalchemy import create_engine, inspect
+    from factory import models
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE social_accounts (id INTEGER PRIMARY KEY, platform VARCHAR(32), label VARCHAR(64))")
+    con.commit(); con.close()
+    old = models.engine
+    models.engine = create_engine(f"sqlite:///{db}")
+    try:
+        added = models.migrate()
+        cols = {c["name"] for c in inspect(models.engine).get_columns("social_accounts")}
+        assert "profile_url" in added[0] or "social_accounts.profile_url" in added
+        assert {"profile_url", "checklist", "username"} <= cols
+        assert models.migrate() == []
+    finally:
+        models.engine = old
+
+
+def test_account_fit_prefers_matching_niche(s):
+    from factory.accounts import account_fit
+    c, _ = camp.upsert_campaign(s, _cd(external_id="pod", name="First Press Podcast", category="Podcasts",
+                                       platforms=["tiktok"]))
+    pod = SocialAccount(platform="tiktok", label="t-pod", niche="podcasts_business", language="en", status="active")
+    gam = SocialAccount(platform="tiktok", label="t-gam", niche="gaming", language="en", status="active")
+    assert account_fit(pod, c)[0] > account_fit(gam, c)[0] > 0

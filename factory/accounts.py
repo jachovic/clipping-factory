@@ -25,9 +25,13 @@ def account_fit(a: SocialAccount, c: Campaign) -> tuple[float, str]:
         return 0, "not linked on marketplace"
     score = 1.0
     reasons = []
-    if a.niche and a.niche.lower() in f"{c.category} {c.name}".lower():
-        score += 2
-        reasons.append("niche match")
+    if a.niche:
+        from .account_planner import niche_of
+        if a.niche.lower() == niche_of(c) or a.niche.lower() in f"{c.category} {c.name}".lower():
+            score += 3
+            reasons.append("niche match")
+        else:
+            score -= 0.5          # keep each account's feed coherent: off-niche only when nothing fits better
     if a.avg_views:
         score += min(2.0, a.avg_views / 5000)
         reasons.append(f"avg views {a.avg_views:.0f}")

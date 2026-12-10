@@ -36,7 +36,8 @@ async def same_origin_posts(request: Request, call_next):
     return await call_next(request)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
-SECTIONS = [("setup", "⚙ Konfiguracja"), ("todo", "✅ Do zrobienia"), ("overview", "Overview"), ("manager", "AI Agency Manager"), ("discovery", "Campaign Discovery"),
+SECTIONS = [("setup", "⚙ Konfiguracja"), ("data", "📝 Wpisz dane"), ("todo", "✅ Do zrobienia"),
+            ("network", "🕸 Sieć kont"), ("overview", "Overview"), ("manager", "AI Agency Manager"), ("discovery", "Campaign Discovery"),
             ("intelligence", "Campaign Intelligence"), ("profitability", "Campaign Profitability"),
             ("integrations", "Integration Setup"), ("accounts", "Social Accounts"),
             ("account_factory", "🏭 Fabryka kont"), ("videos", "Video Library"), ("factory", "AI Clipping Factory"),
@@ -67,11 +68,13 @@ def T(title: str, cols: list[str], rows: list[list[Any]], note: str = "") -> dic
 
 
 def build(section: str, msg: str = "") -> dict[str, Any]:
-    if section in ("setup", "todo", "account_factory"):
+    if section in ("setup", "todo", "account_factory", "data"):
+        from .data_page import render_data
         from .setup_page import render, render_account_factory, render_todo
         with session() as s:
             o = overview(s)
-        fn = {"setup": render, "todo": render_todo, "account_factory": render_account_factory}[section]
+        fn = {"setup": render, "todo": render_todo, "account_factory": render_account_factory,
+              "data": render_data}[section]
         return {"kpis": [], "tables": [], "html": fn(msg),
                 "run_state": o["run_state"], "pending_approvals": o["pending_approvals"]}
     with session() as s:
@@ -139,6 +142,22 @@ def build(section: str, msg: str = "") -> dict[str, Any]:
                                     for a in s.scalars(select(SocialAccount).order_by(SocialAccount.platform, SocialAccount.label))]))
             ctx["tables"].append(T("Official publishing APIs", ["Platform", "API", "Auth", "Constraint"],
                                    [[k, v["api"], v["auth"], v["notes"]] for k, v in SOCIAL_PUBLISHING.items()]))
+        elif section == "network":
+            from ..network import account_health
+            rows = account_health(s)
+            ctx["kpis"] = [("Konta aktywne", sum(1 for r in rows if r["status"] in ("registered", "active"))),
+                           ("Do założenia", sum(1 for r in rows if r["status"] == "planned")),
+                           ("Wymagają uwagi", sum(1 for r in rows if r["status"] != "planned" and r["health"] < 60)),
+                           ("Posty 7 dni", sum(r["posts_7d"] for r in rows))]
+            ctx["tables"].append(T("Zdrowie sieci kont", ["Konto", "Platforma", "@", "Nisza", "Język", "Status", "Zdrowie",
+                                                         "Posty 7d", "Posty", "Mediana wyśw.", "Obserwujący",
+                                                         "Odrzucone", "Checklista", "Uwagi"],
+                                   [[r["label"], r["platform"], r["username"], r["niche"], r["language"], r["status"],
+                                     r["health"], r["posts_7d"], r["posts_total"], r["median_views"], r["followers"],
+                                     f"{r['rejected']}/{r['decided']}", r["checklist"], "; ".join(r["flags"])]
+                                    for r in sorted(rows, key=lambda r: (r["status"] == "planned", r["health"]))],
+                                   "Zdrowie 0–100: brak postów, odrzucenia, spadki wyświetleń, niekompletna checklista "
+                                   "i nakładające się nisze obniżają wynik."))
         elif section == "videos":
             ctx["tables"].append(T("Source assets", ["#", "Campaign", "File", "Duration", "Rights", "Words"],
                                    [[x.id, x.campaign_id, Path(x.path).name, f"{x.duration_s or 0:.0f}s", x.rights[:90],
@@ -283,3 +302,6 @@ def healthz():
 from .setup_page import router as _setup_router  # noqa: E402
 
 app.include_router(_setup_router)
+from .data_page import router as _data_router  # noqa: E402
+
+app.include_router(_data_router)

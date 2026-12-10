@@ -170,7 +170,24 @@ class SocialAccount(Base):
     marketplaces: Mapped[list[Any]] = mapped_column(default=list)  # marketplaces this account is linked on
     daily_post_cap: Mapped[int] = mapped_column(Integer, default=3)
     notes: Mapped[str] = mapped_column(Text, default="")
+    # filled in by the owner on the "Wpisz dane" page (never passwords)
+    profile_url: Mapped[str] = mapped_column(Text, default="")
+    email_hint: Mapped[str] = mapped_column(String(128), default="")      # which mailbox the account uses
+    created_on: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    checklist: Mapped[dict[str, Any]] = mapped_column(default=dict)       # setup steps done
+    metrics_updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     __table_args__ = (UniqueConstraint("platform", "label"),)
+
+
+class AccountMetric(Base):
+    """Weekly numbers the owner copies from each app (followers, views) where no official API is connected."""
+    __tablename__ = "account_metrics"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("social_accounts.id"))
+    at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    followers: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    views_7d: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str] = mapped_column(String(32), default="manual")
 
 
 class Assignment(Base):
@@ -349,3 +366,30 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, future=True)
 
 def init_db() -> None:
     Base.metadata.create_all(engine)
+    migrate()
+
+
+def migrate() -> list[str]:
+    """Additive auto-migration: add columns that exist in the models but not yet in an older database,
+    so updating the code never breaks an existing installation. (Never drops or rewrites data.)"""
+    from sqlalchemy import inspect, text
+    insp = inspect(engine)
+    added = []
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have:
+                    continue
+                ddl_type = col.type.compile(dialect=engine.dialect)
+                default = ""
+                if col.default is not None and getattr(col.default, "is_scalar", False):
+                    v = col.default.arg
+                    default = f" DEFAULT {int(v) if isinstance(v, bool) else repr(v) if isinstance(v, str) else v}"
+                elif isinstance(col.type, JSON) or ddl_type.upper() == "JSON":
+                    default = " DEFAULT '{}'" if col.name in ("checklist",) else ""
+                conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl_type}{default}'))
+                added.append(f"{table.name}.{col.name}")
+    return added

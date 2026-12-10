@@ -287,7 +287,8 @@ def suggest_existing(s: Session) -> list[dict[str, Any]]:
     """Niche suggestion for current accounts without one: spread each platform's accounts over its richest niches."""
     by_platform: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for cell in market(s):
-        if cell["niche"] != "other" and cell["language"] == "en" and cell["campaigns"] >= 3:
+        if cell["niche"] != "other" and cell["language"] == "en" and cell["campaigns"] >= 3 \
+                and cell["top_campaign_share"] <= 0.6:
             by_platform[cell["platform"]].append(cell)
     for cells in by_platform.values():
         cells.sort(key=lambda c: c["open_budget_usd"] * c["avg_cpm_usd"], reverse=True)

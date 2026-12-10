@@ -353,3 +353,17 @@ def daily_report(s: Session) -> str:
 
 
 HANDLERS.update({"period_report": h_period_report, "subscriptions": h_subscriptions})
+
+
+def h_account_autoplan(s: Session, job: Job) -> dict:
+    from .network import ensure_planned_pipeline
+    return {"planned": ensure_planned_pipeline(s)}
+
+
+def h_network_review(s: Session, job: Job) -> dict:
+    from .network import weekly_network_review
+    return weekly_network_review(s)
+
+
+HANDLERS.update({"account_autoplan": h_account_autoplan, "network_review": h_network_review})
+SCHEDULE.update({"account_autoplan": 1440, "network_review": 10080})
