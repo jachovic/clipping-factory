@@ -452,3 +452,35 @@ def test_prefill_does_not_override_confirmed(s):
     c.brief_complete, c.required_hashtags = True, ["#mine"]
     camp.upsert_campaign(s, _cd(external_id="pf", description="Use #other"))
     assert c.required_hashtags == ["#mine"]
+
+
+def test_account_factory_plan_and_activate(s):
+    from fastapi.testclient import TestClient
+    from factory import account_planner as ap
+    from factory.config import settings
+    from factory.dashboard.app import app
+    seed(s)
+    for i in range(4):  # a music niche with several campaigns on TikTok
+        camp.upsert_campaign(s, _cd(external_id=f"m{i}", name=f"Artist live performance {i}", category="Music",
+                                    platforms=["tiktok"], cpm_usd=1.5, budget_available_usd=5000))
+    camp.rescore_all(s)
+    s.commit()
+    recs = ap.recommend(s)
+    assert recs and recs[0]["niche"] == "music" and recs[0]["estimate_month_usd"]["mid"] > 0
+    client = TestClient(app)
+    assert "Zaplanuj konto" in client.get("/s/account_factory").text
+    client.post("/af/plan", data={"platform": "tiktok", "niche": "music", "language": "en"}, follow_redirects=False)
+    s.expire_all()
+    acc = s.query(SocialAccount).filter(SocialAccount.status == "planned").one()
+    kit = settings.data_dir / "account_kits" / "tiktok-music-en"
+    assert (kit / "avatar.png").exists() and "14 dni" in (kit / "README.md").read_text(encoding="utf-8")
+    assert client.get("/af/kit/tiktok-music-en/avatar.png").status_code == 200
+    assert client.get("/af/kit/..%2F..%2Fetc/avatar.png").status_code == 404
+    # planned accounts never receive campaign work until the owner creates them
+    from factory.accounts import account_fit
+    c = s.query(Campaign).first()
+    assert account_fit(acc, c)[0] == 0
+    client.post(f"/af/created/{acc.id}", data={"username": "@musiccuts"}, follow_redirects=False)
+    s.expire_all()
+    acc = s.get(SocialAccount, acc.id)
+    assert acc.status == "registered" and acc.username == "musiccuts" and account_fit(acc, c)[0] > 0

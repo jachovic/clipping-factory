@@ -417,3 +417,96 @@ async def campaign_rules(campaign_id: int, request: Request, _: None = Depends(_
         fixed = fixed or 1
     return RedirectResponse(f"/s/setup?msg=Zasady kampanii {campaign_id} zapisane.{extra if fixed or blocked else ''}",
                             status_code=303)
+
+
+# ------------------------------------------------------------ account factory
+def render_account_factory(msg: str = "") -> str:
+    from ..account_planner import NICHE_LABEL_PL, estimate_total, recommend, suggest_existing
+    with session() as s:
+        recs = recommend(s, 8)
+        planned = list(s.scalars(select(SocialAccount).where(SocialAccount.status == "planned")))
+        sugg = suggest_existing(s)
+    tot = estimate_total(recs)
+    rec_rows = "".join(
+        f"<tr><td><b>{_esc(r['label'])}</b><div class=note>{_esc(', '.join(r['examples'][:3]))}</div></td>"
+        f"<td>{r['campaigns']}</td><td>${r['open_budget_usd']:,.0f}</td><td>${r['avg_cpm_usd']:.2f}</td>"
+        f"<td>${r['budget_per_creator']:,.0f}</td>"
+        f"<td>${r['estimate_month_usd']['low']:.0f} / <b>${r['estimate_month_usd']['mid']:.0f}</b> / ${r['estimate_month_usd']['high']:.0f}"
+        f"{'<div class=note>⚠ ' + _esc(r['risk']) + '</div>' if r['risk'] else ''}</td>"
+        f"<td>{r['minutes_to_create']} min</td>"
+        f"<td><form method=post action='/af/plan'><input type=hidden name=platform value='{_esc(r['platform'])}'>"
+        f"<input type=hidden name=niche value='{_esc(r['niche'])}'><input type=hidden name=language value='{_esc(r['language'])}'>"
+        f"<button>Zaplanuj konto</button></form></td></tr>" for r in recs) or \
+        "<tr><td colspan=8 class=note>Za mało danych o kampaniach — poczekaj na kilka cykli wyszukiwania.</td></tr>"
+    plan_rows = []
+    for a in planned:
+        slug = (a.notes or "").removeprefix("kit:")
+        kit = settings.data_dir / "account_kits" / slug
+        readme = (kit / "README.md").read_text(encoding="utf-8") if (kit / "README.md").exists() else ""
+        files = " · ".join(f"<a href='/af/kit/{_esc(slug)}/{f}' target=_blank>{f}</a>"
+                           for f in ("avatar.png", "banner.png", "README.md") if (kit / f).exists())
+        plan_rows.append(
+            f"<tr><td>{a.label}<div class=note>{_esc(NICHE_LABEL_PL.get(a.niche, a.niche))} · {a.language}</div></td>"
+            f"<td><details><summary>instrukcja i nazwy</summary><pre style='white-space:pre-wrap'>{_esc(readme)}</pre></details>{files}</td>"
+            f"<td><form method=post action='/af/created/{a.id}'><input name=username placeholder='@nazwa' required size=16>"
+            f" <button>Założyłem</button></form></td></tr>")
+    sugg_rows = "".join(f"<tr><td>{_esc(x['account'])}</td><td>{_esc(x['current'])}</td>"
+                        f"<td><b>{_esc(NICHE_LABEL_PL.get(x['suggested'], x['suggested']))}</b></td>"
+                        f"<td class=note>{_esc(x['why'])}</td></tr>" for x in sugg)
+    return f"""
+{f"<div class=html>{_esc(msg)}</div>" if msg else ""}
+<div class=html><b>Jak to działa:</b> fabryka liczy, gdzie w kampaniach jest najwięcej pieniędzy przy najmniejszej
+konkurencji, i proponuje nowe konta. Konto zakładasz <b>ręcznie</b> (2–8 min, prawdziwe dane — platformy pozwalają na
+wiele kont tylko jako osobne, autentyczne kanały). Każde konto dostaje własną niszę i <b>własne</b> klipy.
+Szacunek dla 8 poniższych kont (1. miesiąc, nowe konto, ostrożne założenia): <b>${tot['low']:.0f} / ${tot['mid']:.0f} /
+${tot['high']:.0f}</b> miesięcznie (słabo / typowo / dobrze) — to <b>prognoza</b>, nie pieniądze.</div>
+
+<section><h2>1. Najbardziej opłacalne nowe konta</h2><table>
+<tr><th>Platforma · nisza · język</th><th>Kampanie</th><th>Otwarty budżet</th><th>Śr. CPM</th><th>$ na twórcę</th>
+<th>Szac./mies. (słabo/typowo/dobrze)</th><th>Założenie</th><th></th></tr>{rec_rows}</table></section>
+
+<section><h2>2. Zaplanowane — załóż i wpisz nazwę ({len(planned)})</h2><table>
+<tr><th>Konto</th><th>Pakiet</th><th>Po założeniu</th></tr>{''.join(plan_rows) or "<tr><td colspan=3 class=note>Kliknij „Zaplanuj konto” powyżej.</td></tr>"}</table></section>
+
+<section><h2>3. Sugerowane nisze dla Twoich obecnych kont</h2>
+<div class=note>Wpisz niszę w Konfiguracja → Konta (nazwa niszy po angielsku: gaming, music, entertainment…).</div>
+<table><tr><th>Konto</th><th>Teraz</th><th>Sugestia</th><th>Dlaczego</th></tr>{sugg_rows}</table></section>
+"""
+
+
+@router.post("/af/plan")
+async def af_plan(request: Request, _: None = Depends(_auth_dep())):
+    from ..account_planner import PLATFORM_FACTS, plan_account
+    form = await request.form()
+    platform, niche, lang = (str(form.get(k, "")) for k in ("platform", "niche", "language"))
+    if platform not in PLATFORM_FACTS or not niche.replace("_", "").isalnum() or not lang.isalpha():
+        return RedirectResponse("/s/account_factory?msg=Nieprawidłowe dane.", status_code=303)
+    with session() as s:
+        acc = plan_account(s, platform, niche, lang)
+    return RedirectResponse(f"/s/account_factory?msg=Zaplanowano {acc.label} — pakiet gotowy w sekcji 2.", status_code=303)
+
+
+@router.post("/af/created/{account_id}")
+async def af_created(account_id: int, request: Request, _: None = Depends(_auth_dep())):
+    from ..account_planner import activate_account
+    name = str((await request.form()).get("username", "")).strip()
+    if not name:
+        return RedirectResponse("/s/account_factory?msg=Podaj nazwę konta.", status_code=303)
+    with session() as s:
+        acc = activate_account(s, account_id, name)
+        from ..campaigns import rescore_all
+        rescore_all(s)
+    return RedirectResponse(f"/s/account_factory?msg=@{acc.username} dodane — fabryka zacznie przydzielać mu klipy.",
+                            status_code=303)
+
+
+@router.get("/af/kit/{slug}/{fname}")
+def af_kit_file(slug: str, fname: str, _: None = Depends(_auth_dep())):
+    from fastapi import HTTPException
+    from fastapi.responses import FileResponse
+    if fname not in ("avatar.png", "banner.png", "README.md") or not all(ch.isalnum() or ch in "-_" for ch in slug):
+        raise HTTPException(404)
+    p = settings.data_dir / "account_kits" / slug / fname
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p)

@@ -122,3 +122,18 @@ sama po zalogowaniu do Windows.
 ## Zasady, których pilnujemy (żeby nie stracić wypłat)
 Tylko materiał z briefu kampanii. Żadnych kupionych wyświetleń, botów ani grup wzajemnego lajkowania. Wymagane
 hashtagi i oznaczenia zawsze w opisie. Nie wrzucamy tego samego klipu na dwa konta tej samej platformy w jednej kampanii.
+
+---
+
+## CZĘŚĆ D — Fabryka kont (rozwijanie o nowe konta)
+Strona **🏭 Fabryka kont** w panelu:
+1. **Ranking** pokazuje, w których niszach i na których platformach jest najwięcej pieniędzy przy najmniejszej
+   konkurencji, wraz z prognozą zarobku nowego konta w 1. miesiącu (słabo / typowo / dobrze — to prognoza, nie pieniądze).
+2. **Zaplanuj konto** → fabryka przygotuje pakiet: 7 propozycji nazw, bio, avatar, baner (YouTube) i plan pierwszych 14 dni.
+3. Załóż konto **ręcznie** według instrukcji z pakietu (YouTube: nowy kanał pod tym samym kontem Google — 3 min;
+   TikTok/Instagram/X: nowe konto z prawdziwymi danymi i własnym e-mailem).
+4. Wpisz @nazwę → **Założyłem**. Od tej chwili konto dostaje klipy z kampanii w swojej niszy.
+5. Sekcja 3 podpowiada nisze dla Twoich obecnych 11 kont — wpisz je w Konfiguracja → Konta.
+
+Zasady: każde konto = osobna nisza i osobne klipy; żadnych kupionych kont, botów do zakładania ani fałszywych danych —
+platformy banują całe sieci takich kont, a marketplace'y wstrzymują wypłaty.

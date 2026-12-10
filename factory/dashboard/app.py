@@ -39,7 +39,7 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 SECTIONS = [("setup", "⚙ Konfiguracja"), ("todo", "✅ Do zrobienia"), ("overview", "Overview"), ("manager", "AI Agency Manager"), ("discovery", "Campaign Discovery"),
             ("intelligence", "Campaign Intelligence"), ("profitability", "Campaign Profitability"),
             ("integrations", "Integration Setup"), ("accounts", "Social Accounts"),
-            ("account_factory", "Account Factory"), ("videos", "Video Library"), ("factory", "AI Clipping Factory"),
+            ("account_factory", "🏭 Fabryka kont"), ("videos", "Video Library"), ("factory", "AI Clipping Factory"),
             ("production", "Production Queue"), ("qc", "Quality Control"), ("calendar", "Publishing Calendar"),
             ("submissions", "Campaign Submissions"), ("analytics", "Analytics"), ("earnings", "Earnings & Payouts"),
             ("experiments", "Experiments"), ("automation", "Automation"), ("costs", "Software Costs"),
@@ -67,11 +67,12 @@ def T(title: str, cols: list[str], rows: list[list[Any]], note: str = "") -> dic
 
 
 def build(section: str, msg: str = "") -> dict[str, Any]:
-    if section in ("setup", "todo"):
-        from .setup_page import render, render_todo
+    if section in ("setup", "todo", "account_factory"):
+        from .setup_page import render, render_account_factory, render_todo
         with session() as s:
             o = overview(s)
-        return {"kpis": [], "tables": [], "html": (render if section == "setup" else render_todo)(msg),
+        fn = {"setup": render, "todo": render_todo, "account_factory": render_account_factory}[section]
+        return {"kpis": [], "tables": [], "html": fn(msg),
                 "run_state": o["run_state"], "pending_approvals": o["pending_approvals"]}
     with session() as s:
         o = overview(s)
@@ -138,11 +139,6 @@ def build(section: str, msg: str = "") -> dict[str, Any]:
                                     for a in s.scalars(select(SocialAccount).order_by(SocialAccount.platform, SocialAccount.label))]))
             ctx["tables"].append(T("Official publishing APIs", ["Platform", "API", "Auth", "Constraint"],
                                    [[k, v["api"], v["auth"], v["notes"]] for k, v in SOCIAL_PUBLISHING.items()]))
-        elif section == "account_factory":
-            ctx["html"] = ("<p>Additional accounts are only recommended when they have a distinct niche/language and are "
-                           "allowed by the platform and the campaigns. Real people create and verify accounts through "
-                           "each platform's normal sign-up; the factory only prepares names, bios and content plans.</p>"
-                           "<p>Generate a kit: <code>factory account-kit --platform tiktok --niche gaming --language en</code></p>")
         elif section == "videos":
             ctx["tables"].append(T("Source assets", ["#", "Campaign", "File", "Duration", "Rights", "Words"],
                                    [[x.id, x.campaign_id, Path(x.path).name, f"{x.duration_s or 0:.0f}s", x.rights[:90],
