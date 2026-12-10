@@ -575,3 +575,35 @@ def test_account_fit_prefers_matching_niche(s):
     pod = SocialAccount(platform="tiktok", label="t-pod", niche="podcasts_business", language="en", status="active")
     gam = SocialAccount(platform="tiktok", label="t-gam", niche="gaming", language="en", status="active")
     assert account_fit(pod, c)[0] > account_fit(gam, c)[0] > 0
+
+
+def test_posting_window(monkeypatch):
+    import datetime as _dt
+    from factory.accounts import into_window
+    monkeypatch.setenv("OWNER_TIMEZONE", "Europe/Warsaw")
+    monkeypatch.setenv("POST_WINDOW", "9-23")
+    night = _dt.datetime(2026, 12, 10, 2, 0)          # 03:00 in Warsaw (UTC+1)
+    assert into_window(night) == _dt.datetime(2026, 12, 10, 8, 0)   # 09:00 Warsaw
+    late = _dt.datetime(2026, 12, 10, 22, 30)         # 23:30 Warsaw -> next morning
+    assert into_window(late) == _dt.datetime(2026, 12, 11, 8, 0)
+    day = _dt.datetime(2026, 12, 10, 14, 0)
+    assert into_window(day) == day
+
+
+def test_clips_spread_across_accounts_of_same_platform(s):
+    from factory.models import Assignment
+    from factory.pipeline import plan_submissions
+    c, clip1 = _published_setup(s)
+    tts = s.query(SocialAccount).filter(SocialAccount.platform == "tiktok").limit(2).all()
+    for a in tts:
+        a.status = "active"
+    s.query(Assignment).delete()
+    for a in tts:
+        s.add(Assignment(campaign_id=c.id, account_id=a.id))
+    s.flush()
+    clip2 = Clip(campaign_id=c.id, source_id=clip1.source_id, status="qc_approved", path="/tmp/y.mp4",
+                 qc_report={"decision": "ready"})
+    s.add(clip2)
+    s.flush()
+    got = [plan_submissions(s, clip1)[0].account_id, plan_submissions(s, clip2)[0].account_id]
+    assert sorted(got) == sorted(a.id for a in tts)       # one clip each, not both on the first account

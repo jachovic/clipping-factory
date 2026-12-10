@@ -86,7 +86,34 @@ def account_has_capacity(s: Session, a: SocialAccount) -> bool:
     return posts_today(s, a.id) < a.daily_post_cap
 
 
+def posting_window() -> tuple[str, int, int]:
+    """Owner's time zone and the local hours in which publish tasks may be sent (default Europe/Warsaw 9-23)."""
+    import os
+    tz = os.environ.get("OWNER_TIMEZONE", "Europe/Warsaw") or "Europe/Warsaw"
+    try:
+        start, end = (int(x) for x in os.environ.get("POST_WINDOW", "9-23").split("-"))
+    except ValueError:
+        start, end = 9, 23
+    return tz, max(0, min(23, start)), max(1, min(24, end))
+
+
+def into_window(t: dt.datetime) -> dt.datetime:
+    """Move a naive-UTC time forward into the owner's posting window."""
+    from zoneinfo import ZoneInfo
+    tzname, start, end = posting_window()
+    try:
+        tz = ZoneInfo(tzname)
+    except Exception:  # noqa: BLE001 - unknown zone / missing tzdata: don't block publishing
+        return t
+    local = t.replace(tzinfo=dt.timezone.utc).astimezone(tz)
+    if start <= local.hour < end:
+        return t
+    day = local.date() if local.hour < start else local.date() + dt.timedelta(days=1)
+    nxt = dt.datetime(day.year, day.month, day.day, start, 0, tzinfo=tz)
+    return nxt.astimezone(dt.timezone.utc).replace(tzinfo=None)
+
+
 def next_slot(s: Session, a: SocialAccount, min_gap_h: float = 3.0) -> dt.datetime:
     last = s.scalar(select(func.max(Submission.scheduled_for)).where(Submission.account_id == a.id))
     t = now()
-    return max(t, last + dt.timedelta(hours=min_gap_h)) if last else t
+    return into_window(max(t, last + dt.timedelta(hours=min_gap_h)) if last else t)

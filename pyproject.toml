@@ -17,6 +17,7 @@ dependencies = [
   "opencv-python-headless>=4.9,<5",
   "numpy>=1.26",
   "pillow>=10",
+  "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]

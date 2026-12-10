@@ -33,6 +33,8 @@ FIELDS: list[tuple[str, str, str, bool]] = [
     ("ANTHROPIC_API_KEY", "Anthropic API key (opcjonalnie)",
      "Włącza ocenę momentów przez AI (Claude). console.anthropic.com → API Keys. Koszt ok. $0.05–0.15 na film źródłowy, "
      "liczony w limicie wydatków.", True),
+    ("POST_WINDOW", "Godziny wysyłania klipów do publikacji", "Twój czas lokalny, np. 9-23. Domyślnie 9-23.", False),
+    ("OWNER_TIMEZONE", "Strefa czasowa", "Domyślnie Europe/Warsaw.", False),
     ("WHOP_USER_TOKEN", "Whop user token (opcjonalnie)", "Tylko dla zadań Whop bounties — można pominąć.", True),
     ("GOOGLE_CLIENT_ID", "Google OAuth client ID (opcjonalnie)", "Tylko do automatycznej publikacji na YouTube.", False),
     ("GOOGLE_CLIENT_SECRET", "Google OAuth client secret (opcjonalnie)", "", True),

@@ -124,7 +124,11 @@ def plan_submissions(s: Session, clip: Clip) -> list[Submission]:
         return []
     assign_accounts(s, c)
     created = []
-    for asg in s.scalars(select(Assignment).where(Assignment.campaign_id == c.id, Assignment.active)):
+    assignments = list(s.scalars(select(Assignment).where(Assignment.campaign_id == c.id, Assignment.active)))
+    load = {asg.account_id: s.scalar(select(func.count()).select_from(Submission).where(
+        Submission.campaign_id == c.id, Submission.account_id == asg.account_id)) or 0 for asg in assignments}
+    # least-loaded account per platform first, so several accounts on one platform share the campaign's clips
+    for asg in sorted(assignments, key=lambda x: (load[x.account_id], x.id)):
         a = s.get(SocialAccount, asg.account_id)
         same_platform = s.scalar(select(Submission).where(Submission.campaign_id == c.id, Submission.clip_id == clip.id,
                                                           Submission.platform == a.platform))
