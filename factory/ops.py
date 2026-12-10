@@ -91,21 +91,34 @@ def enqueue(s: Session, kind: str, payload: dict | None = None, *, run_at: dt.da
     return job
 
 
+# Long-running kinds (transcription/rendering/downloads) run in their own worker lane and get a longer
+# grace period before being considered abandoned by a crashed worker.
+HEAVY_KINDS = {"produce_clip", "fetch_source"}
+HEAVY_STALE_MIN = 360
+
+
 def recover_stale_jobs(s: Session, older_than_min: int = 30) -> int:
-    """Crash recovery: a job 'running' for too long belonged to a dead worker — requeue it."""
-    cutoff = now() - dt.timedelta(minutes=older_than_min)
-    res = s.execute(update(Job).where(Job.status == "running", Job.locked_at < cutoff)
-                    .values(status="queued", locked_at=None))
-    return res.rowcount or 0
+    """Crash recovery: a job 'running' far longer than its kind can take belonged to a dead worker — requeue it."""
+    light = s.execute(update(Job).where(Job.status == "running", Job.kind.not_in(HEAVY_KINDS),
+                                        Job.locked_at < now() - dt.timedelta(minutes=older_than_min))
+                      .values(status="queued", locked_at=None)).rowcount or 0
+    heavy = s.execute(update(Job).where(Job.status == "running", Job.kind.in_(HEAVY_KINDS),
+                                        Job.locked_at < now() - dt.timedelta(minutes=HEAVY_STALE_MIN))
+                      .values(status="queued", locked_at=None)).rowcount or 0
+    return light + heavy
 
 
-def claim_next_job(s: Session) -> Job | None:
+def claim_next_job(s: Session, lane: str = "all") -> Job | None:
     state = run_state(s)
     if state == "stopped":
         return None
     q = select(Job).where(Job.status == "queued", Job.run_at <= now()).order_by(Job.run_at, Job.id)
     if state == "paused":
         q = q.where(Job.kind.not_in(NEW_WORK_KINDS))
+    if lane == "heavy":
+        q = q.where(Job.kind.in_(HEAVY_KINDS))
+    elif lane == "light":
+        q = q.where(Job.kind.not_in(HEAVY_KINDS))
     for job in s.scalars(q.limit(5)):
         # optimistic lock: only one worker wins the UPDATE
         res = s.execute(update(Job).where(Job.id == job.id, Job.status == "queued")

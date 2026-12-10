@@ -17,7 +17,17 @@ services:
   worker:
     build: .
     restart: unless-stopped
-    command: ["factory", "worker"]
+    command: ["factory", "worker", "--lane", "light"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://factory:${POSTGRES_PASSWORD}@db:5432/factory
+    volumes: [./data:/data]
+    depends_on: {db: {condition: service_healthy}}
+
+  worker-heavy:
+    build: .
+    restart: unless-stopped
+    command: ["factory", "worker", "--lane", "heavy"]
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://factory:${POSTGRES_PASSWORD}@db:5432/factory

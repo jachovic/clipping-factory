@@ -621,3 +621,20 @@ def test_new_account_warmup_caps():
     assert daily_cap(a) == 3
     a.created_on = None
     assert daily_cap(a) == 3
+
+
+def test_worker_lanes_and_heavy_stale_grace(s):
+    import datetime as _dt
+    enqueue(s, "produce_clip", {"campaign_id": 1, "source_id": 1})
+    enqueue(s, "deadlines")
+    s.commit()
+    assert claim_next_job(s, "light").kind == "deadlines"
+    assert claim_next_job(s, "light") is None
+    heavy = claim_next_job(s, "heavy")
+    assert heavy.kind == "produce_clip"
+    heavy.locked_at = now() - _dt.timedelta(minutes=90)     # long render, worker still alive
+    s.commit()
+    assert recover_stale_jobs(s) == 0
+    heavy.locked_at = now() - _dt.timedelta(hours=7)        # really abandoned
+    s.commit()
+    assert recover_stale_jobs(s) == 1

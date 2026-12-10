@@ -39,7 +39,8 @@ def main(argv: list[str] | None = None) -> None:
     sb.add_argument("usd", type=float)
     rp = sub.add_parser("costs", help="unit economics: cost per clip / approved clip / 1k eligible views")
     rp.add_argument("--days", type=int, default=0)
-    sub.add_parser("worker", help="run the scheduler + job worker (long-running)")
+    wk = sub.add_parser("worker", help="run the scheduler + job worker (long-running)")
+    wk.add_argument("--lane", choices=["all", "light", "heavy"], default="all")
     sub.add_parser("bot", help="run the Telegram bot (long-running)")
     w = sub.add_parser("web", help="run the dashboard")
     w.add_argument("--host", default="127.0.0.1")
@@ -125,7 +126,7 @@ def main(argv: list[str] | None = None) -> None:
             print(json.dumps(cost_metrics(s, now() - dt.timedelta(days=a.days) if a.days else None), indent=2))
     elif a.cmd == "worker":
         from .manager import worker_loop
-        worker_loop()
+        worker_loop(lane=a.lane)
     elif a.cmd == "bot":
         from .telegram_bot import run_bot
         run_bot()
@@ -177,7 +178,8 @@ def run_all(port: int) -> None:
                     time.sleep(30)
         threading.Thread(target=loop, name=name, daemon=True).start()
 
-    supervised("worker", worker_loop)
+    supervised("worker-light", lambda: worker_loop(lane="light"))   # deadlines, publishing, discovery stay responsive
+    supervised("worker-heavy", lambda: worker_loop(lane="heavy"))   # transcription/rendering/downloads
 
     def telegram_when_configured():
         # the bot starts as soon as a token is saved on the setup page — no restart needed

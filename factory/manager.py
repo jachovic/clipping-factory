@@ -206,21 +206,22 @@ def schedule_periodic(s: Session) -> None:
             enqueue(s, "period_report", {"days": 30}, dedupe_key=f"monthly_report:{t:%Y-%m}")
 
 
-def worker_loop(once: bool = False, idle_sleep: float = 5.0) -> None:
+def worker_loop(once: bool = False, idle_sleep: float = 5.0, lane: str = "all") -> None:
+    """lane: 'all' (single worker), 'light' (scheduling + quick jobs) or 'heavy' (production/downloads)."""
     with session() as s:
         n = recover_stale_jobs(s)
         if n:
             audit(s, "worker", "recovered_stale_jobs", count=n)
     last_sched = 0.0
     while True:
-        if time.monotonic() - last_sched > 60:
+        if lane != "heavy" and time.monotonic() - last_sched > 60:
             with session() as s:
                 if run_state(s) != "stopped":
                     schedule_periodic(s)
                 recover_stale_jobs(s)
             last_sched = time.monotonic()
         with session() as s:
-            job = claim_next_job(s)
+            job = claim_next_job(s, lane)
             job_id = job.id if job else None
         if job_id:
             run_job(job_id, HANDLERS)
