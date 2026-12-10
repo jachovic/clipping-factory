@@ -125,15 +125,27 @@ hashtagi i oznaczenia zawsze w opisie. Nie wrzucamy tego samego klipu na dwa kon
 
 ---
 
-## CZĘŚĆ D — Fabryka kont (rozwijanie o nowe konta)
-Strona **🏭 Fabryka kont** w panelu:
-1. **Ranking** pokazuje, w których niszach i na których platformach jest najwięcej pieniędzy przy najmniejszej
-   konkurencji, wraz z prognozą zarobku nowego konta w 1. miesiącu (słabo / typowo / dobrze — to prognoza, nie pieniądze).
-2. **Zaplanuj konto** → fabryka przygotuje pakiet: 7 propozycji nazw, bio, avatar, baner (YouTube) i plan pierwszych 14 dni.
-3. Załóż konto **ręcznie** według instrukcji z pakietu (YouTube: nowy kanał pod tym samym kontem Google — 3 min;
-   TikTok/Instagram/X: nowe konto z prawdziwymi danymi i własnym e-mailem).
-4. Wpisz @nazwę → **Założyłem**. Od tej chwili konto dostaje klipy z kampanii w swojej niszy.
-5. Sekcja 3 podpowiada nisze dla Twoich obecnych 11 kont — wpisz je w Konfiguracja → Konta.
+## CZĘŚĆ D — Sieć kont i wpisywanie danych
+Wszystko, co wpisujesz ręcznie, jest w jednym miejscu: **📝 Wpisz dane** (nigdy nie podajesz tam haseł).
+
+**Nowe konta.** Fabryka sama trzyma 3 gotowe propozycje kont z najbardziej opłacalnych nisz (codziennie uzupełnia):
+1. Otwórz *pakiet* przy koncie: 7 propozycji nazw, bio, avatar, baner (YouTube), plan 14 dni, instrukcja założenia.
+2. Załóż konto **ręcznie** (YouTube: nowy kanał pod tym samym kontem Google — 3 min; TikTok/Instagram/X: nowe konto,
+   prawdziwe dane, własny e-mail).
+3. Wpisz @nazwę (i link do profilu), odhacz checklistę → **Zapisz — konto założone**. Od tej chwili konto dostaje klipy
+   ze swojej niszy. Zaznaczenie „Podłączone w Content Rewards / Clipster” mówi fabryce, gdzie konto może zgłaszać klipy.
+
+**Raz w tygodniu (~5 min):** sekcja *Statystyki tygodnia* — przepisz z aplikacji obserwujących i wyświetlenia z 7 dni.
+
+**Po wynikach z marketplace:** sekcja *Wyniki* — status zgłoszenia, kwalifikowane wyświetlenia, kwoty zatwierdzone /
+wypłacone, a przy odrzuceniu powód (fabryka zamienia go w regułę QC). Wypłaty i subskrypcje — sekcja 5.
+
+**🕸 Sieć kont** pokazuje zdrowie każdego konta (0–100) i co poprawić; w Telegramie: `/siec`, `/konta_nowe`.
+**🏭 Fabryka kont** pokazuje pełny ranking nisz z prognozą zarobku.
 
 Zasady: każde konto = osobna nisza i osobne klipy; żadnych kupionych kont, botów do zakładania ani fałszywych danych —
 platformy banują całe sieci takich kont, a marketplace'y wstrzymują wypłaty.
+
+## Aktualizacja programu
+Pobierz nowy ZIP z GitHuba, skopiuj zawartość do `C:\clipping-factory` (zastąp pliki) i uruchom
+`windows\AKTUALIZUJ.bat`. Twoja baza i klucze zostają; nowe pola w bazie dodają się automatycznie.

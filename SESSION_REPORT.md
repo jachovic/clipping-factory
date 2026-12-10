@@ -1,5 +1,14 @@
 # Work report — sessions 1–4 (2026-11-20 → 2026-11-22)
 
+## Session 6 (account network)
+- Account Factory: market model per platform x niche x language; recommendations with conservative month-1 ranges;
+  account kits (names, bio, avatar, banner, 14-day plan); 3 ready-to-create accounts kept planned automatically.
+- 'Wpisz dane': single page for every manual input (new accounts + checklists, weekly stats, marketplace results,
+  payouts, subscriptions); 'Sieć kont': health score and warnings; weekly review; /siec, /konta_nowe.
+- Fixes: Content Rewards geo-priced campaigns; niche-aware account matching; additive DB auto-migration;
+  AKTUALIZUJ.bat; task summary on Overview. 42 tests.
+- Market (Dec 2026, 112 active campaigns): gaming biggest (~$160k open) but crowded; music best balance; X weakest.
+
 ## Session 5 (launch prep)
 - `START_TUTAJ.md` rewritten as the full step-by-step launch guide (prep before 10:00, launch, daily routine).
 - `factory doctor` + "Pełna diagnostyka" button: Python, FFmpeg/libass, DB, disk, speech model, OpenCV, internet to

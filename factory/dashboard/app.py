@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .. import campaigns as camp
 from ..config import settings
@@ -243,6 +243,21 @@ def page(request: Request, section: str = "overview", _: None = Depends(auth)):
     ctx = build(section, request.query_params.get("msg", "")[:500])
     if section == "overview":
         from .setup_page import missing_essentials
+        with session() as s:
+            from ..models import Approval, SocialAccount, Submission
+            cnt = lambda q: s.scalar(select(func.count()).select_from(q.subquery())) or 0  # noqa: E731
+            to_publish = cnt(select(Submission.id).where(Submission.status == "ready_to_publish"))
+            to_submit = cnt(select(Submission.id).where(Submission.status == "awaiting_submission"))
+            to_create = cnt(select(SocialAccount.id).where(SocialAccount.status == "planned"))
+            results = cnt(select(Submission.id).where(Submission.status.in_(["submitted", "under_review", "approved",
+                                                                             "earning", "pending_payout"])))
+            approvals = cnt(select(Approval.id).where(Approval.status == "pending"))
+        tasks = [(to_publish, "klipy do opublikowania", "/s/todo"), (to_submit, "linki do zgłoszenia", "/s/todo"),
+                 (approvals, "zgody", "/s/todo"), (to_create, "konta do założenia", "/s/data"),
+                 (results, "wyniki do sprawdzenia w marketplace", "/s/data")]
+        items = [f"<a href='{u}'><b>{n}</b> {t}</a>" for n, t, u in tasks if n]
+        ctx["html"] = ("<b>Twoje zadania:</b> " + (" · ".join(items) if items else "nic na teraz ✅") + "<br>") \
+            + ctx.get("html", "")
         todo = missing_essentials()
         if todo:
             ctx["html"] = (f"<b>Konfiguracja niedokończona:</b> {', '.join(todo)}. "
