@@ -607,3 +607,17 @@ def test_clips_spread_across_accounts_of_same_platform(s):
     s.flush()
     got = [plan_submissions(s, clip1)[0].account_id, plan_submissions(s, clip2)[0].account_id]
     assert sorted(got) == sorted(a.id for a in tts)       # one clip each, not both on the first account
+
+
+def test_new_account_warmup_caps():
+    import datetime as _dt
+    from factory.accounts import daily_cap
+    a = SocialAccount(platform="tiktok", label="w", daily_post_cap=3)
+    a.created_on = now() - _dt.timedelta(days=1)
+    assert daily_cap(a) == 1
+    a.created_on = now() - _dt.timedelta(days=7)
+    assert daily_cap(a) == 2
+    a.created_on = now() - _dt.timedelta(days=30)
+    assert daily_cap(a) == 3
+    a.created_on = None
+    assert daily_cap(a) == 3

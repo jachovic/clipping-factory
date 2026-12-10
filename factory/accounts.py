@@ -82,8 +82,19 @@ def posts_today(s: Session, account_id: int) -> int:
         Submission.account_id == account_id, Submission.published_at >= start)) or 0
 
 
+def daily_cap(a: SocialAccount) -> int:
+    """Warm-up for new accounts: 1 post/day for the first 3 days, 2/day until day 14, then the normal cap."""
+    if a.created_on is not None:
+        age = (now() - a.created_on).days
+        if age < 3:
+            return 1
+        if age < 14:
+            return min(2, a.daily_post_cap)
+    return a.daily_post_cap
+
+
 def account_has_capacity(s: Session, a: SocialAccount) -> bool:
-    return posts_today(s, a.id) < a.daily_post_cap
+    return posts_today(s, a.id) < daily_cap(a)
 
 
 def posting_window() -> tuple[str, int, int]:
