@@ -17,7 +17,7 @@ from .marketplaces import ADAPTERS, get_adapter
 from .models import (Assignment, Campaign, Clip, ComplianceRule, MetricSnapshot, SocialAccount, SourceAsset,
                      Submission, now)
 from .notify import notify
-from .ops import (RetryLater, audit, check_spend, enqueue, get_flag, is_approved, record_cost,
+from .ops import (RetryLater, audit, check_spend, enqueue, get_flag, is_approved, record_cost, set_flag,
                   request_approval)
 from .publishing import get_publisher
 
@@ -270,9 +270,13 @@ def check_deadlines(s: Session) -> int:
             sub.status, sub.last_error = "rejected", "submission deadline expired"
             notify(s, "submission_deadline", f"DEADLINE MISSED for submission #{sub.id} ({sub.published_url}).")
         elif left < 6:
-            notify(s, "submission_deadline", f"{left:.1f}h left to submit #{sub.id}: {sub.published_url} — "
-                                             f"reply /submitted {sub.id} once done")
-            n += 1
+            stage = "1h" if left < 1 else "6h"            # remind twice, not every 15 minutes
+            key = f"deadline_warn:{sub.id}"
+            if get_flag(s, key) != stage:
+                set_flag(s, key, stage)
+                notify(s, "submission_deadline", f"{'⚠️ ' if stage == '1h' else ''}{left:.1f} h do terminu zgłoszenia "
+                                                 f"#{sub.id}: {sub.published_url} — po zgłoszeniu: /submitted {sub.id}")
+                n += 1
     return n
 
 
@@ -295,6 +299,19 @@ def record_rejection(s: Session, sub: Submission, category: str, reason: str) ->
     notify(s, "rejected_clip", f"Submission #{sub.id} rejected ({category}): {reason}. Rule recorded for future QC.")
 
 
+def metrics_due(s: Session, sub: Submission) -> bool:
+    """Refresh cadence by post age (each lookup costs a tracker credit): <3 d every 6 h, <14 d daily,
+    <30 d every 3 days, then never (campaign earning windows are ~30 days)."""
+    if not sub.published_at:
+        return False
+    age_d = (now() - sub.published_at).total_seconds() / 86400
+    if age_d > 30:
+        return False
+    every_h = 6 if age_d < 3 else 24 if age_d < 14 else 72
+    last = s.scalar(select(func.max(MetricSnapshot.observed_at)).where(MetricSnapshot.submission_id == sub.id))
+    return last is None or (now() - last).total_seconds() / 3600 >= every_h - 0.5
+
+
 def refresh_metrics(s: Session) -> int:
     """Public view counts via Crayo View Tracker (1 tracker credit per lookup). Public views are NOT
     eligible views; only marketplace-reported figures go into eligible_views/approved earnings."""
@@ -303,9 +320,16 @@ def refresh_metrics(s: Session) -> int:
     from .crayo import CrayoClient
     cr, n = CrayoClient(), 0
     platform_map = {"x": "twitter"}
+    from .crayo import usd_per_credit
     for sub in s.scalars(select(Submission).where(Submission.published_url.is_not(None),
                                                   Submission.status.in_(["published", "awaiting_submission", "submitted",
                                                                          "under_review", "approved", "earning"]))):
+        if not metrics_due(s, sub):
+            continue
+        try:
+            check_spend(s, usd_per_credit("tracker"), "view tracker lookup")
+        except Exception:  # noqa: BLE001 - spend limit reached: stop refreshing for today
+            break
         try:
             post = cr.post_stats(platform_map.get(sub.platform, sub.platform), sub.published_url)
         except Exception as e:  # noqa: BLE001

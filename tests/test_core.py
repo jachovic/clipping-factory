@@ -953,3 +953,36 @@ def test_telegram_tasks_command(s):
     s.commit()
     out = handle_text("/zadania", "4242")
     assert "PUBLIKUJ #" in out
+
+
+def test_deadline_reminders_not_spammed(s):
+    import datetime as _dt
+    from factory.models import AuditLog
+    from factory.pipeline import check_deadlines, mark_published, plan_submissions
+    c, clip = _published_setup(s)
+    sub = plan_submissions(s, clip)[0]
+    mark_published(s, sub, "https://www.tiktok.com/@a/video/77")
+    sub.submission_deadline_at = now() + _dt.timedelta(hours=5)
+    s.flush()
+    sent = [check_deadlines(s) for _ in range(4)]
+    assert sent == [1, 0, 0, 0]
+    sub.submission_deadline_at = now() + _dt.timedelta(minutes=30)
+    s.flush()
+    assert check_deadlines(s) == 1 and check_deadlines(s) == 0
+
+
+def test_metrics_refresh_cadence(s):
+    import datetime as _dt
+    from factory.models import MetricSnapshot
+    from factory.pipeline import metrics_due
+    from factory.pipeline import plan_submissions
+    c, clip = _published_setup(s)
+    sub = plan_submissions(s, clip)[0]
+    sub.published_at = now() - _dt.timedelta(days=1)
+    s.flush()
+    assert metrics_due(s, sub)
+    s.add(MetricSnapshot(submission_id=sub.id, source="t", observed_at=now() - _dt.timedelta(hours=2)))
+    s.flush()
+    assert not metrics_due(s, sub)                                 # 2 h ago, young post -> wait for 6 h
+    sub.published_at = now() - _dt.timedelta(days=40)
+    assert not metrics_due(s, sub)                                 # past the earning window

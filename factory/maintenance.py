@@ -65,7 +65,14 @@ def prune(s: Session) -> dict[str, Any]:
                                     Job.finished_at < t - dt.timedelta(days=JOB_KEEP_DAYS))).rowcount or 0
     m = s.execute(delete(MetricSnapshot).where(MetricSnapshot.observed_at < t - dt.timedelta(days=METRIC_KEEP_DAYS))
                   ).rowcount or 0
-    out = {"freed_mb": round(freed / 1024 ** 2, 1), "sources_removed": n_src, "clip_files_removed": n_clip,
+    from .models import Setting, Submission
+    open_ids = {str(i) for (i,) in s.execute(select(Submission.id).where(Submission.status == "awaiting_submission"))}
+    flags = 0
+    for row in s.scalars(select(Setting).where(Setting.key.like("deadline_warn:%"))):
+        if row.key.split(":", 1)[1] not in open_ids:
+            s.delete(row)
+            flags += 1
+    out = {"freed_mb": round(freed / 1024 ** 2, 1), "flag_rows": flags, "sources_removed": n_src, "clip_files_removed": n_clip,
            "audit_rows": a, "job_rows": j, "metric_rows": m}
     audit(s, "maintenance", "prune", **out)
     return out
