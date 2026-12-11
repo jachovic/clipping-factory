@@ -167,6 +167,8 @@ def upsert_campaign(s: Session, d: CampaignData) -> tuple[Campaign, list[str]]:
         for k, v in data.items():
             if k == "raw":
                 c.raw = {**(c.raw or {}), **(v or {})}    # merge: keep our own keys (selected_at, retired_at, ...)
+            elif k == "brief_complete" and c.brief_complete:
+                continue                                  # the owner's "I read the rules" is never undone by a crawl
             elif v is not None and v != "" and v != []:
                 setattr(c, k, v)
         c.last_seen_at = now()

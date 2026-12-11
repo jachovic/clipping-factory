@@ -1002,3 +1002,10 @@ def test_upsert_keeps_our_raw_keys(s):
     c.raw = {**c.raw, "selected_at": "2026-12-01T00:00:00", "retired_at": "2026-12-02T00:00:00"}
     camp.upsert_campaign(s, _cd(external_id="rk", raw={"detail": {"x": 1}}))
     assert c.raw["selected_at"] and c.raw["retired_at"] and c.raw["detail"] == {"x": 1}
+
+
+def test_owner_rule_confirmation_survives_discovery(s):
+    c, _ = camp.upsert_campaign(s, _cd(external_id="bc"))
+    c.brief_complete, c.required_hashtags = True, ["#mine"]
+    camp.upsert_campaign(s, _cd(external_id="bc", brief_complete=False))
+    assert c.brief_complete and c.required_hashtags == ["#mine"]
