@@ -1044,3 +1044,21 @@ def test_metrics_stop_on_crayo_auth_error(s, monkeypatch):
     s.flush()
     pipeline.refresh_metrics(s)
     assert calls["n"] == 1
+
+
+def test_crayo_paused_after_credit_error(s, monkeypatch):
+    from factory import crayo, pipeline, production
+    from factory.pipeline import crayo_allowed
+    monkeypatch.setenv("CRAYO_API_KEY", "crayo_sk_x")
+    c, clip = _published_setup(s)
+    c.status = "active"
+    src = s.get(SourceAsset, clip.source_id)
+
+    def boom(*a, **k):
+        raise crayo.CrayoError(402, "insufficient_credits", "no credits")
+    monkeypatch.setattr(pipeline, "produce_crayo", boom)
+    monkeypatch.setattr(production, "produce_local", lambda *a, **k: [])
+    assert crayo_allowed(s, 2, c)[0]
+    pipeline.produce(s, c.id, src.id, 2)
+    ok, why = crayo_allowed(s, 2, c)
+    assert not ok and "paused" in why

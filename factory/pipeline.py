@@ -52,6 +52,9 @@ def crayo_allowed(s: Session, clips_wanted: int, campaign: Campaign | None = Non
             return False, why
     if get_flag(s, "engine_preference", "crayo") == "local":
         return False, "operator prefers local engine"
+    paused = get_flag(s, "crayo_paused_until")
+    if paused and dt.datetime.fromisoformat(paused) > now():
+        return False, "Crayo paused after an auth/credit error"
     made = s.scalar(select(func.count()).select_from(Clip).where(Clip.engine == "crayo")) or 0
     if made + clips_wanted > settings.crayo_test_clip_cap and not is_approved(s, "crayo_scale", CRAYO_SCALE_APPROVAL):
         if made >= settings.crayo_test_clip_cap:
@@ -71,8 +74,15 @@ def produce(s: Session, campaign_id: int, source_id: int, n: int = 2) -> dict[st
         try:
             clips = produce_crayo(s, c, src, n=max(2, min(n, settings.crayo_test_clip_cap)))
         except Exception as e:  # noqa: BLE001 — fall back, never stall the factory
+            from .crayo import CrayoError
             audit(s, "production", "crayo_failed_fallback_local", "campaign", c.id, level="warning", error=str(e)[:300])
-            notify(s, "production_failed", f"Crayo failed for campaign {c.id} ({str(e)[:150]}); using local engine.")
+            if isinstance(e, CrayoError) and e.status in (401, 402, 403):
+                # bad key / out of credits: stop trying Crayo for 6 h (one alert) instead of failing on every source
+                set_flag(s, "crayo_paused_until", (now() + dt.timedelta(hours=6)).isoformat())
+                notify(s, "system_error", f"Crayo niedostępne (HTTP {e.status}: {e.code}) — sprawdź klucz/kredyty. "
+                                          "Przez 6 h klipy robi silnik lokalny.")
+            else:
+                notify(s, "production_failed", f"Crayo failed for campaign {c.id} ({str(e)[:150]}); using local engine.")
             clips = production.produce_local(s, src, c, n=n)
     else:
         audit(s, "production", "engine_local", "campaign", c.id, reason=why)
