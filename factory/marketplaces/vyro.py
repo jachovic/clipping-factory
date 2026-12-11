@@ -12,31 +12,41 @@ import re
 from .base import CampaignData, MarketplaceAdapter, parse_money
 
 BASE = "https://vyro.com"
-_CARD = re.compile(r"\[###\s*(?P<brand>[^\n]+?)\n(?P<body>.*?)\]\((?P<url>https://vyro\.com/campaigns/[^)\s]+)\)", re.S)
+_LINK = re.compile(r"\[(?P<body>[^\]]+?)\]\((?P<url>https://vyro\.com/campaigns/[^)\s]+)\)", re.S)
+_HEADER = re.compile(r"^(?:###\s*)?(?P<brand>.*?)\s*(?P<age>\d+\s*[smhdw]\w*\s+ago)?\s*•?\s*(?P<rest>(?:Per\s+\w+)?\s*(?:Locked for new posts)?)\s*$",
+                     re.I)
 
 
 def parse_board(md: str) -> list[CampaignData]:
+    """Parse the public campaign board (markdown). Tolerates both the older '### Brand' card layout and the
+    Dec-2026 layout where brand, age and status share the first line."""
     out = []
-    for m in _CARD.finditer(md):
-        body = [ln.strip() for ln in m.group("body").splitlines() if ln.strip()]
+    for m in _LINK.finditer(md):
+        lines = [ln.strip() for ln in m.group("body").splitlines() if ln.strip()]
+        if not lines:
+            continue
         url = m.group("url")
         slug = url.rsplit("/", 1)[-1]
-        locked = any("locked for new posts" in ln.lower() for ln in body)
-        rate_line = next((ln for ln in body if ln.startswith("$")), "")
-        unit = next((ln for ln in body if re.match(r"per\s+1\s*[mk]\b", ln, re.I)), "")
+        joined = " ".join(lines)
+        locked = "locked for new posts" in joined.lower()
+        # header may be one line ('BrandX5h agoPer View') or several ('### BrandX', '9h ago•', 'Per View', ...)
+        h = _HEADER.match(lines[0])
+        brand = (h.group("brand") if h else lines[0]).strip().lstrip("#").strip()
+        rate_line = next((ln for ln in lines if ln.startswith("$")), "")
+        unit = next((ln for ln in lines if re.match(r"per\s+1\s*[mk]\b", ln, re.I)), "")
         lo, hi = parse_money(rate_line)
         per = 1_000_000 if "1m" in unit.lower() else 1000 if "1k" in unit.lower() else None
-        cpm_lo = lo * 1000 / per if (lo is not None and per) else None
-        cpm_hi = hi * 1000 / per if (hi is not None and per) else None
-        title_candidates = [ln for ln in body if not re.match(r"^(\d+[hdwm] ago|per view|locked|\$|per )", ln, re.I)
-                            and "•" not in ln]
-        name = title_candidates[0] if title_candidates else slug
-        model = "cpm" if per else "unknown"
-        out.append(CampaignData(marketplace="vyro", external_id=slug, name=name, url=url,
-                                brand=m.group("brand").strip(), payment_model=model,
-                                cpm_usd=cpm_lo, cpm_max_usd=cpm_hi,
-                                status="locked" if locked else "active",
-                                raw={"card": body, "rate_unit": unit}))
+        titles = [ln for ln in lines[1:] if not re.match(r"^(\d+\s*[smhdw]\w* ago|per view|locked|\$|per )", ln, re.I)
+                  and "•" not in ln]
+        name = titles[0] if titles else slug
+        raw = {"card": lines, "rate_unit": unit}
+        if re.search(r"\bugc\b", name, re.I):
+            raw["content_types"] = ["ugc"]            # filming yourself -> not producible by the factory
+        out.append(CampaignData(marketplace="vyro", external_id=slug, name=name, url=url, brand=brand,
+                                payment_model="cpm" if per else "unknown",
+                                cpm_usd=lo * 1000 / per if (lo is not None and per) else None,
+                                cpm_max_usd=hi * 1000 / per if (hi is not None and per) else None,
+                                status="locked" if locked else "active", raw=raw))
     return out
 
 

@@ -917,3 +917,17 @@ def test_sitemap_index_is_followed():
     a = ContentRewardsAdapter()
     a._get = lambda url, **kw: FakeResp(idx if url.endswith("/sitemap.xml") else camps)
     assert a.sitemap() == [("000c62fd-0761-40d7-bb07-b828fddf80b8", "2026-12-09T22:01:32.482Z")]
+
+
+def test_vyro_board_new_layout():
+    md = ("[GOOD DEED ENTERTAINMENT, LLC5h agoPer View\n\nThe Christmas Writer Promo\n\nThe Christmas Writer Promo\n\n"
+          "$1,050\n\nPer 1M Views](https://vyro.com/campaigns/the-christmas-writer-promo-Hynuikn8)\n\n"
+          "[MrBeast13d agoPer ViewLocked for new posts\n\nDrive Around Earth\n\nDrive Around Earth\n\n$1,000\n\n"
+          "Per 1M Views](https://vyro.com/campaigns/drive-Ze_k_l1-)\n\n"
+          "[Vyro for Vyro3d agoPer View\n\nMake UGC for Vyro\n\nMake UGC for Vyro\n\n$2,500\n\nPer 1M Views]"
+          "(https://vyro.com/campaigns/make-ugc-for-vyro-vVl-cw0F)")
+    out = parse_board(md)
+    assert [(c.brand, c.name, c.cpm_usd, c.status) for c in out[:2]] == [
+        ("GOOD DEED ENTERTAINMENT, LLC", "The Christmas Writer Promo", 1.05, "active"),
+        ("MrBeast", "Drive Around Earth", 1.0, "locked")]
+    assert out[2].raw["content_types"] == ["ugc"]

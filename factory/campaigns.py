@@ -158,21 +158,30 @@ def discover_all(s: Session, marketplaces: list[str] | None = None, enrich_top: 
             summary[name] = f"error: {type(e).__name__}: {str(e)[:120]}"
             audit(s, "discovery", "discover_failed", "marketplace", name, level="warning", error=str(e)[:300])
             continue
+        if not found and cls.capabilities.get("discover") == "auto":
+            notify(s, "discovery_broken", f"{cls.display_name}: lista kampanii jest pusta — strona mogła się zmienić.")
+            audit(s, "discovery", "discover_empty", "marketplace", name, level="warning")
         # enrich the best-looking active ones first (cheap pre-sort on headline rate & budget)
         found.sort(key=lambda d: (d.status == "active", (d.cpm_usd or 0) * math.log10((d.budget_available_usd or 10) + 10)),
                    reverse=True)
         n_new = n_changed = 0
         seen_ids = set()
+        enrich_tried = enrich_failed = 0
         for i, d in enumerate(found):
             if i < enrich_top and d.status == "active":
+                enrich_tried += 1
                 try:
                     d = adapter.enrich(d)
                 except Exception as e:  # noqa: BLE001
+                    enrich_failed += 1
                     audit(s, "discovery", "enrich_failed", "campaign", d.external_id, level="warning", error=str(e)[:200])
             c, ev = upsert_campaign(s, d)
             seen_ids.add(c.id)
             n_new += "new" in ev
             n_changed += bool(set(ev) - {"new"})
+        if enrich_tried >= 4 and enrich_failed / enrich_tried > 0.5:
+            notify(s, "discovery_broken", f"{cls.display_name}: {enrich_failed}/{enrich_tried} stron kampanii nie da się "
+                                          "odczytać — strona mogła się zmienić.")
         if hasattr(adapter, "sitemap"):
             extra = crawl_sitemap(s, adapter, seen_external={d.external_id for d in found})
             n_new += extra["new"]
