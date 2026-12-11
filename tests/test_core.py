@@ -1009,3 +1009,38 @@ def test_owner_rule_confirmation_survives_discovery(s):
     c.brief_complete, c.required_hashtags = True, ["#mine"]
     camp.upsert_campaign(s, _cd(external_id="bc", brief_complete=False))
     assert c.brief_complete and c.required_hashtags == ["#mine"]
+
+
+def test_bad_inbox_file_does_not_block_others(s, tmp_path):
+    import subprocess
+    from factory.config import settings
+    from factory.manager import h_inbox
+    c, _ = camp.upsert_campaign(s, _cd(external_id="inb"))
+    s.commit()
+    d = settings.data_dir / "inbox" / str(c.id)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "a_broken.mp4").write_bytes(b"\x00" * 100)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:d=2", "-c:v", "libx264",
+                    "-preset", "ultrafast", str(d / "b_good.mp4")], check=True)
+    out = h_inbox(s, None)
+    assert out["ingested"] == 1
+    assert (d / "odrzucone" / "a_broken.mp4").exists() and (d / "ingested" / "b_good.mp4").exists()
+
+
+def test_metrics_stop_on_crayo_auth_error(s, monkeypatch):
+    from factory import crayo, pipeline
+    from factory.pipeline import mark_published, plan_submissions
+    monkeypatch.setenv("CRAYO_API_KEY", "crayo_sk_bad")
+    calls = {"n": 0}
+
+    class FakeClient:
+        def post_stats(self, platform, url):
+            calls["n"] += 1
+            raise crayo.CrayoError(401, "unauthorized", "bad key")
+    monkeypatch.setattr(crayo, "CrayoClient", FakeClient)
+    c, clip = _published_setup(s)
+    for i, x in enumerate(plan_submissions(s, clip)):
+        mark_published(s, x, f"https://www.tiktok.com/@a/video/{900 + i}")
+    s.flush()
+    pipeline.refresh_metrics(s)
+    assert calls["n"] == 1

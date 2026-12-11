@@ -136,7 +136,19 @@ def h_inbox(s: Session, job: Job) -> dict:
                 continue
             rights = (d / "RIGHTS.txt").read_text().strip() if (d / "RIGHTS.txt").exists() else \
                 f"Official source material from campaign brief {c.url}, supplied by operator for this campaign."
-            src = ingest_source(s, f, rights=rights, campaign_id=c.id)
+            try:
+                src = ingest_source(s, f, rights=rights, campaign_id=c.id)
+            except Exception as e:  # noqa: BLE001 - one bad file must not block the rest of the inbox
+                bad = d / "odrzucone"
+                bad.mkdir(exist_ok=True)
+                dest = bad / f.name
+                if dest.exists():
+                    dest = bad / f"{f.stem}-{int(now().timestamp())}{f.suffix}"
+                f.rename(dest)
+                audit(s, "inbox", "file_rejected", "campaign", c.id, level="warning", file=f.name, error=str(e)[:200])
+                notify(s, "production_failed", f"Plik {f.name} dla kampanii #{c.id} jest uszkodzony albo to nie wideo "
+                                               f"(przeniesiony do inbox/{c.id}/odrzucone). Wgraj go ponownie.")
+                continue
             done = d / "ingested"
             done.mkdir(exist_ok=True)
             target = done / f.name

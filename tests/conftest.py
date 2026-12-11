@@ -15,6 +15,15 @@ from factory.models import Base, engine, init_db  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
+def restore_environ():
+    """Setup-page saves write os.environ directly (that's the feature); keep tests from leaking keys."""
+    saved = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(saved)
+
+
+@pytest.fixture(autouse=True)
 def fresh_db():
     Base.metadata.drop_all(engine)
     init_db()

@@ -333,6 +333,13 @@ def refresh_metrics(s: Session) -> int:
         try:
             post = cr.post_stats(platform_map.get(sub.platform, sub.platform), sub.published_url)
         except Exception as e:  # noqa: BLE001
+            from .crayo import CrayoError
+            if isinstance(e, CrayoError) and e.status in (401, 402, 403):
+                # bad key / no credits: one alert and stop, instead of hundreds of failing paid lookups
+                notify(s, "system_error", f"Crayo odrzuca zapytania (HTTP {e.status}: {e.code}) — sprawdź klucz "
+                                          "i kredyty w Konfiguracji. Odświeżanie wyświetleń wstrzymane do następnego cyklu.")
+                audit(s, "analytics", "metrics_auth_failed", level="warning", status=e.status)
+                break
             audit(s, "analytics", "metrics_failed", "submission", sub.id, level="warning", error=str(e)[:200])
             continue
         views = post.get("view_count") or post.get("play_count")

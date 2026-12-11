@@ -59,6 +59,9 @@ def test_ten_day_operation(s, clock, sample_clip, monkeypatch, tmp_path):
     from factory.accounts import daily_cap, posting_window
     from factory.pipeline import mark_published, mark_submitted
     monkeypatch.setenv("POST_WINDOW", "9-23")
+    monkeypatch.setenv("FACTORY_DATA_DIR", str(tmp_path / "data"))      # isolated inbox/clips/backups
+    for key in ("CRAYO_API_KEY", "ANTHROPIC_API_KEY", "TELEGRAM_BOT_TOKEN"):
+        monkeypatch.delenv(key, raising=False)                          # the simulation never touches the network
     seed(s)
     for i, a in enumerate(s.query(SocialAccount).all()):
         a.username, a.status, a.niche = f"acc{i}", "active", "gaming"
