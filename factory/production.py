@@ -190,12 +190,18 @@ def audio_energy_profile(path: str, duration: float, step: float = 1.0) -> list[
     return [(v - lo) / (hi - lo) if hi > lo else 0.0 for v in vals]
 
 
+DURATION_PREFS = {"<20s": (10, 22), "20-35s": (18, 37), "35-50s": (33, 52), "50s+": (48, 59)}
+
+
 def detect_moments(src: SourceAsset, campaign: Campaign | None, n: int = 3, min_len: float = 15,
-                   max_len: float = 59) -> list[Moment]:
+                   max_len: float = 59, prefs: dict[str, str] | None = None) -> list[Moment]:
     words = src.transcript.get("words") or []
     if not words:
         return []
-    if campaign is not None:
+    prefs = prefs or {}
+    if prefs.get("duration") in DURATION_PREFS:          # learned from a concluded experiment
+        min_len, max_len = DURATION_PREFS[prefs["duration"]]
+    if campaign is not None:                             # campaign rules always win
         min_len = max(min_len, campaign.min_duration_s or 0)
         max_len = min(max_len, campaign.max_duration_s or max_len)
     sents = sentences(words)
@@ -216,6 +222,10 @@ def detect_moments(src: SourceAsset, campaign: Campaign | None, n: int = 3, min_
                            text=" ".join(w["w"] for w in acc), words=list(acc))
                 e = energy[int(m.start):int(m.end) + 1] if energy else []
                 score_moment(m, terms, (sum(e) / len(e)) if e else 0.3)
+                if prefs.get("hook_question") == "yes" and "?" in m.hook and m.score > 0:
+                    m.score += 4                         # learned: question hooks perform better
+                elif prefs.get("hook_question") == "no" and "?" in m.hook and m.score > 0:
+                    m.score -= 2
                 cands.append(m)
     cands.sort(key=lambda m: m.score, reverse=True)
     chosen: list[Moment] = []
@@ -368,16 +378,21 @@ def fingerprint_distance(a: str, b: str) -> float:
 
 
 # --------------------------------------------------------------- orchestration
+def learned_prefs(s: Session) -> dict[str, str]:
+    from .ops import get_flag
+    return {k: v for k in ("duration", "hook_question") if (v := get_flag(s, f"pref_{k}"))}
+
+
 def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: int = 2,
                   variant: str = "v1", style: dict[str, Any] | None = None) -> list[Clip]:
     transcribe(s, src, language=(campaign.language if campaign and campaign.language else None))
     s.commit()
     from . import ai_rank
     if ai_rank.enabled():
-        candidates = detect_moments(src, campaign, n=ai_rank.MAX_CANDIDATES)
+        candidates = detect_moments(src, campaign, n=ai_rank.MAX_CANDIDATES, prefs=learned_prefs(s))
         moments = ai_rank.rerank(s, campaign, candidates, n)
     else:
-        moments = detect_moments(src, campaign, n=n)
+        moments = detect_moments(src, campaign, n=n, prefs=learned_prefs(s))
     clips = []
     for idx, m in enumerate(moments, 1):
         clip = Clip(campaign_id=campaign.id if campaign else None, source_id=src.id, engine="local",

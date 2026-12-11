@@ -69,8 +69,11 @@ def evaluate_experiments(s: Session, b: dict[str, dict[str, Any]]) -> None:
         if all(a and a["n"] >= e.min_sample_per_arm for a in arms.values()):
             best = max(arms, key=lambda k: arms[k]["median_views"])
             e.conclusion = f"'{best}' wins on median views ({arms[best]['median_views']:.0f})."
-            e.next_action = f"Default {e.variable} to '{best}'; start a new experiment on another variable."
+            e.next_action = f"Default {e.variable} set to '{best}' in production."
             e.status = "concluded"
+            from .ops import audit as _audit, set_flag
+            set_flag(s, f"pref_{e.variable}", best)          # production reads this (closes the loop)
+            _audit(s, "growth", "preference_applied", variable=e.variable, value=best)
 
 
 def growth_review(s: Session) -> dict[str, Any]:

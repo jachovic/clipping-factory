@@ -884,3 +884,21 @@ def test_stale_posts_expire_and_todo_sorted(s):
     assert expire_stale_posts(s) == 1 and subs[0].status == "planned"
     s.commit()
     assert TestClient(app).get("/s/todo").status_code == 200
+
+
+def test_concluded_experiment_changes_production_defaults(s):
+    from factory.growth import evaluate_experiments, seed_experiments
+    from factory.ops import get_flag
+    from factory.production import DURATION_PREFS, Moment, detect_moments
+    seed_experiments(s)
+    s.flush()
+    b = {"duration": {"20-35s": {"n": 12, "median_views": 9000, "enough_data": True},
+                      "50s+": {"n": 11, "median_views": 2000, "enough_data": True}}}
+    evaluate_experiments(s, b)
+    assert get_flag(s, "pref_duration") == "20-35s"
+    words = [{"w": w, "s": i * 0.4, "e": i * 0.4 + 0.3, "p": 0.9} for i, w in
+             enumerate(("Why does this work? " + "It is simple and you learn the rule. " * 30).split())]
+    src = SourceAsset(path="/dev/null", rights="x", transcript={"words": words})
+    ms = detect_moments(src, None, n=2, prefs={"duration": "20-35s"})
+    lo, hi = DURATION_PREFS["20-35s"]
+    assert ms and all(lo - 1 <= m.end - m.start <= hi + 1 for m in ms)
