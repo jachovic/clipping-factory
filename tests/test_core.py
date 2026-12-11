@@ -931,3 +931,25 @@ def test_vyro_board_new_layout():
         ("GOOD DEED ENTERTAINMENT, LLC", "The Christmas Writer Promo", 1.05, "active"),
         ("MrBeast", "Drive Around Earth", 1.0, "locked")]
     assert out[2].raw["content_types"] == ["ugc"]
+
+
+def test_crayo_used_only_when_it_pays(s, monkeypatch):
+    from factory.pipeline import crayo_allowed, crayo_worth_it
+    c, _ = camp.upsert_campaign(s, _cd(external_id="roi", cpm_usd=0.3))
+    camp.rescore_all(s)
+    assert crayo_worth_it(c)[0]                               # unknown credit price -> no ROI gate
+    monkeypatch.setenv("CRAYO_USD_PER_EXPORT_CREDIT", "0.05")  # 60 s clip = $3
+    ok, why = crayo_worth_it(c)
+    assert not ok and "Crayo cost" in why
+    monkeypatch.setenv("CRAYO_API_KEY", "crayo_sk_x")
+    assert crayo_allowed(s, 2, c)[0] is False
+
+
+def test_telegram_tasks_command(s):
+    from factory.pipeline import plan_submissions
+    from factory.telegram_bot import handle_text
+    c, clip = _published_setup(s)
+    plan_submissions(s, clip)
+    s.commit()
+    out = handle_text("/zadania", "4242")
+    assert "PUBLIKUJ #" in out

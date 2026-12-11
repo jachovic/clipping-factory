@@ -19,6 +19,7 @@ from .models import (Approval, Campaign, Clip, Experiment, Integration, Job, Led
 from .ops import audit, enqueue, set_flag, session
 
 HELP = """Commands
+/zadania — 5 najcenniejszych rzeczy do zrobienia teraz
 /status /report /weekly /monthly /dailyplan /manager — state, reports & plans
 /campaigns /discover /opportunities /campaign <id>
 /accounts /integrations /siec /konta_nowe
@@ -222,6 +223,24 @@ def c_state(state: str) -> Callable[[Session, list[str]], str]:
     return f
 
 
+def c_tasks(s: Session, a: list[str]) -> str:
+    """The 5 most valuable things to do right now (owner time is the bottleneck)."""
+    from .manager import publish_priority
+    pub = s.scalars(select(Submission).where(Submission.status == "ready_to_publish")).all()
+    ranked = sorted(pub, key=lambda x: publish_priority(s, x), reverse=True)[:5]
+    due = s.scalars(select(Submission).where(Submission.status == "awaiting_submission")
+                    .order_by(Submission.submission_deadline_at)).all()[:5]
+    lines = []
+    for x in due:
+        dl = f"{x.submission_deadline_at:%d.%m %H:%M} UTC" if x.submission_deadline_at else "wg briefu"
+        lines.append(f"ZGŁOŚ #{x.id} do {dl}: {x.published_url} → /submitted {x.id}")
+    for x in ranked:
+        acc = s.get(SocialAccount, x.account_id)
+        lines.append(f"PUBLIKUJ #{x.id} ~${publish_priority(s, x):.2f} na {x.platform} @{acc.username or acc.label}"
+                     f" → po wrzuceniu /posted {x.id} <link>")
+    return "\n".join(lines) if lines else "Nic pilnego ✅"
+
+
 def c_network(s: Session, a: list[str]) -> str:
     from .network import account_health
     rows = [r for r in account_health(s) if r["status"] != "planned"]
@@ -250,7 +269,7 @@ COMMANDS: dict[str, Callable[[Session, list[str]], str]] = {
     "approve": c_decide("approved"), "reject": c_decide("rejected"), "help": lambda s, a: HELP,
     "start": lambda s, a: HELP, "posted": c_posted, "submitted": c_submitted, "rejected": c_rejected,
     "approved": c_approved, "paid": c_paid, "source": c_source, "weekly": c_period(7), "monthly": c_period(30),
-    "siec": c_network, "network": c_network, "konta_nowe": c_new_accounts, "newaccounts": c_new_accounts,
+    "zadania": c_tasks, "tasks": c_tasks, "siec": c_network, "network": c_network, "konta_nowe": c_new_accounts, "newaccounts": c_new_accounts,
 }
 
 

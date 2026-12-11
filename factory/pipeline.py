@@ -25,9 +25,31 @@ from .publishing import get_publisher
 CRAYO_SCALE_APPROVAL = "Crayo: allow production beyond the first test clips"
 
 
-def crayo_allowed(s: Session, clips_wanted: int) -> tuple[bool, str]:
+CRAYO_MIN_ROI = 3.0     # use paid Crayo credits only when a clip is expected to earn >= 3x its cost
+
+
+def crayo_worth_it(c: Campaign, clip_length_s: int = 60) -> tuple[bool, str]:
+    """Paid credits only where they pay back: expected gross per clip vs Crayo export cost (when known)."""
+    from .crayo import usd_per_credit
+    per_credit = usd_per_credit("export")
+    if per_credit <= 0:
+        return True, "credit price unknown"
+    cost = clip_length_s * per_credit
+    p = (c.profitability or {}).get("expected") or {}
+    clips = max(1, (c.profitability or {}).get("clips", 1))
+    ev = (p.get("gross_usd") or 0) / clips
+    if ev < CRAYO_MIN_ROI * cost:
+        return False, f"expected ${ev:.2f}/clip < {CRAYO_MIN_ROI:.0f}x Crayo cost ${cost:.2f}"
+    return True, f"expected ${ev:.2f}/clip vs cost ${cost:.2f}"
+
+
+def crayo_allowed(s: Session, clips_wanted: int, campaign: Campaign | None = None) -> tuple[bool, str]:
     if not secret_present("CRAYO_API_KEY"):
         return False, "no CRAYO_API_KEY"
+    if campaign is not None:
+        worth, why = crayo_worth_it(campaign)
+        if not worth:
+            return False, why
     if get_flag(s, "engine_preference", "crayo") == "local":
         return False, "operator prefers local engine"
     made = s.scalar(select(func.count()).select_from(Clip).where(Clip.engine == "crayo")) or 0
@@ -44,7 +66,7 @@ def produce(s: Session, campaign_id: int, source_id: int, n: int = 2) -> dict[st
     src = s.get(SourceAsset, source_id)
     if c.status != "active":
         return {"skipped": f"campaign {c.status}"}
-    ok, why = crayo_allowed(s, n)
+    ok, why = crayo_allowed(s, n, c)
     if ok:
         try:
             clips = produce_crayo(s, c, src, n=max(2, min(n, settings.crayo_test_clip_cap)))
