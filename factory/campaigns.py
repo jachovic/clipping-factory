@@ -1,6 +1,7 @@
 """Campaign Intelligence Engine: ingest, change detection, scoring and profitability."""
 from __future__ import annotations
 
+import datetime as dt
 import math
 import re
 from dataclasses import asdict
@@ -189,7 +190,8 @@ def discover_all(s: Session, marketplaces: list[str] | None = None, enrich_top: 
     return summary
 
 
-SITEMAP_FETCH_PER_CYCLE = 60
+SITEMAP_FETCH_PER_CYCLE = 100
+SITEMAP_MAX_AGE_DAYS = 45        # unknown pages untouched this long are almost always finished campaigns
 
 
 def crawl_sitemap(s: Session, adapter, seen_external: set[str]) -> dict[str, int]:
@@ -200,13 +202,27 @@ def crawl_sitemap(s: Session, adapter, seen_external: set[str]) -> dict[str, int
     except Exception as e:  # noqa: BLE001
         audit(s, "discovery", "sitemap_failed", "marketplace", adapter.name, level="warning", error=str(e)[:200])
         return out
+    if not entries:
+        notify(s, "discovery_broken", f"{adapter.display_name}: sitemap nie zwrócił żadnych kampanii — "
+                                      "prawdopodobnie zmieniła się strona. Wyszukiwanie działa tylko na stronie głównej.")
+        audit(s, "discovery", "sitemap_empty", "marketplace", adapter.name, level="warning")
+        return out
     known = {c.external_id: c for c in s.scalars(select(Campaign).where(Campaign.marketplace == adapter.name))}
     todo = []
     for ext_id, lastmod in sorted(entries, key=lambda e: e[1], reverse=True):   # newest first
         if ext_id in seen_external:
             continue
         c = known.get(ext_id)
-        if c is None or (c.raw or {}).get("sitemap_lastmod") != lastmod:
+        if c is None:
+            try:
+                age = (now() - dt.datetime.fromisoformat(lastmod.replace("Z", "+00:00")).replace(tzinfo=None)).days
+            except ValueError:
+                age = 0
+            if age > SITEMAP_MAX_AGE_DAYS:
+                out["skipped_old"] = out.get("skipped_old", 0) + 1
+                continue
+            todo.append((ext_id, lastmod))
+        elif (c.raw or {}).get("sitemap_lastmod") != lastmod:
             todo.append((ext_id, lastmod))
     for ext_id, lastmod in todo[:SITEMAP_FETCH_PER_CYCLE]:
         try:

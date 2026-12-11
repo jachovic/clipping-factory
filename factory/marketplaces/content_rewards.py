@@ -176,7 +176,17 @@ class ContentRewardsAdapter(MarketplaceAdapter):
         return parse_detail(self._get(c.url).text, c)
 
     def sitemap(self) -> list[tuple[str, str]]:
-        return parse_sitemap(self._get(f"{BASE}/sitemap.xml").text)
+        """Campaign URLs + lastmod. Handles both a flat sitemap and a sitemap index (the site switched to
+        an index with a separate sitemap-campaigns.xml in Dec 2026)."""
+        xml = self._get(f"{BASE}/sitemap.xml").text
+        if "<sitemapindex" not in xml:
+            return parse_sitemap(xml)
+        children = re.findall(r"<loc>(https://contentrewards\.com/[^<]+\.xml)</loc>", xml)
+        wanted = [u for u in children if "campaign" in u] or children
+        out: list[tuple[str, str]] = []
+        for url in wanted[:5]:
+            out += parse_sitemap(self._get(url).text)
+        return out
 
     def fetch_campaign(self, external_id: str) -> CampaignData | None:
         return campaign_from_detail(self._get(f"{BASE}/c/campaigns/{external_id}").text, external_id)

@@ -902,3 +902,18 @@ def test_concluded_experiment_changes_production_defaults(s):
     ms = detect_moments(src, None, n=2, prefs={"duration": "20-35s"})
     lo, hi = DURATION_PREFS["20-35s"]
     assert ms and all(lo - 1 <= m.end - m.start <= hi + 1 for m in ms)
+
+
+def test_sitemap_index_is_followed():
+    from factory.marketplaces.content_rewards import ContentRewardsAdapter
+
+    class FakeResp:
+        def __init__(self, text): self.text = text
+
+    idx = ('<?xml version="1.0"?><sitemapindex><sitemap><loc>https://contentrewards.com/sitemap-pages.xml</loc></sitemap>'
+           '<sitemap><loc>https://contentrewards.com/sitemap-campaigns.xml</loc></sitemap></sitemapindex>')
+    camps = ('<urlset><url><loc>https://contentrewards.com/c/campaigns/000c62fd-0761-40d7-bb07-b828fddf80b8</loc>'
+             '<lastmod>2026-12-09T22:01:32.482Z</lastmod></url></urlset>')
+    a = ContentRewardsAdapter()
+    a._get = lambda url, **kw: FakeResp(idx if url.endswith("/sitemap.xml") else camps)
+    assert a.sitemap() == [("000c62fd-0761-40d7-bb07-b828fddf80b8", "2026-12-09T22:01:32.482Z")]
