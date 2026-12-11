@@ -16,7 +16,7 @@ log = logging.getLogger("factory.notify")
 
 # Kinds that are always sent. Others are throttled to avoid noise.
 URGENT = {"submission_deadline", "system_error", "approval_needed", "publish_failed", "emergency"}
-THROTTLE_MIN = {"new_campaign": 30, "campaign_change": 60, "production_failed": 15, "viral_clip": 60,
+THROTTLE_MIN = {"new_campaign": 30, "campaign_change": 60, "production_failed": 360, "viral_clip": 60,
                 "earnings": 60, "payout": 0, "rejected_clip": 0, "low_budget": 180}
 
 

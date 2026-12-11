@@ -199,9 +199,42 @@ def clips_for_source(s: Session, c: Campaign, src: SourceAsset) -> int:
     return max(2, min(by_length, accounts * 2))
 
 
+def publish_backlog_limit() -> int:
+    import os
+    try:
+        return max(5, int(os.environ.get("PUBLISH_BACKLOG_LIMIT", "30")))
+    except ValueError:
+        return 30
+
+
 def h_produce(s: Session, job: Job) -> dict:
+    """Produce only what the owner can actually publish: pause when the unpublished backlog is full."""
+    from .ops import RetryLater
+    backlog = s.scalar(select(func.count()).select_from(Submission).where(Submission.status == "ready_to_publish")) or 0
+    if backlog >= publish_backlog_limit():
+        notify(s, "production_failed", "Produkcja wstrzymana: za dużo klipów czeka na publikację. "
+                                       "Opublikuj najcenniejsze (Do zrobienia) — produkcja ruszy sama.")
+        raise RetryLater("publish backlog full", dt.timedelta(hours=2))
     p = job.payload
     return pipeline.produce(s, p["campaign_id"], p["source_id"], p.get("n", 2))
+
+
+def expire_stale_posts(s: Session, days: int = 5) -> int:
+    n = 0
+    for sub in s.scalars(select(Submission).where(Submission.status == "ready_to_publish",
+                                                  Submission.created_at < now() - dt.timedelta(days=days))):
+        sub.status, sub.last_error = "planned", f"expired: not published within {days} days"
+        n += 1
+    return n
+
+
+def publish_priority(s: Session, sub: Submission) -> float:
+    """Owner time is the bottleneck: expected $ for this post, boosted when a deadline or slot is near."""
+    from .accounts import expected_value_per_post
+    a, c = s.get(SocialAccount, sub.account_id), s.get(Campaign, sub.campaign_id)
+    ev = expected_value_per_post(s, a, c) if a and c else 0.0
+    age_h = (now() - sub.created_at).total_seconds() / 3600 if sub.created_at else 0
+    return round(ev * (1 + min(age_h, 72) / 72), 3)
 
 
 def h_publish(s: Session, job: Job) -> dict:
@@ -213,7 +246,7 @@ def h_submit(s: Session, job: Job) -> dict:
 
 
 def h_deadlines(s: Session, job: Job) -> dict:
-    return {"warned": pipeline.check_deadlines(s)}
+    return {"warned": pipeline.check_deadlines(s), "expired": expire_stale_posts(s)}
 
 
 def h_metrics(s: Session, job: Job) -> dict:

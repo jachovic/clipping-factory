@@ -37,6 +37,8 @@ FIELDS: list[tuple[str, str, str, bool]] = [
      "Asystent zakładania kont tworzy z niego aliasy np. adres+tiktok3@gmail.com — maile trafiają do Ciebie.", False),
     ("POST_WINDOW", "Godziny wysyłania klipów do publikacji", "Twój czas lokalny, np. 9-23. Domyślnie 9-23.", False),
     ("OWNER_TIMEZONE", "Strefa czasowa", "Domyślnie Europe/Warsaw.", False),
+    ("PUBLISH_BACKLOG_LIMIT", "Limit klipów czekających na publikację",
+     "Powyżej tej liczby fabryka wstrzymuje produkcję, żeby nie robić klipów, których nie zdążysz wrzucić. Domyślnie 30.", False),
     ("BACKUP_COPY_DIR", "Folder na kopię zapasową poza komputerem (opcjonalnie)",
      "Np. folder Google Drive / OneDrive na dysku: G:\\Mój dysk\\ClippingFactory. Codzienna kopia bazy trafi też tam.", False),
     ("HEAVY_WORKERS", "Równoległe linie produkcji klipów",
@@ -279,8 +281,10 @@ def render_todo(msg: str = "") -> str:
     with session() as s:
         accs = {a.id: a for a in s.scalars(select(SocialAccount))}
         camps = {c.id: c for c in s.scalars(select(Campaign))}
-        pub = list(s.scalars(select(Submission).where(Submission.status == "ready_to_publish")
-                             .order_by(Submission.scheduled_for)))
+        from ..manager import publish_priority
+        pub = list(s.scalars(select(Submission).where(Submission.status == "ready_to_publish")))
+        prio = {x.id: publish_priority(s, x) for x in pub}
+        pub.sort(key=lambda x: prio[x.id], reverse=True)          # most valuable first
         sub = list(s.scalars(select(Submission).where(Submission.status == "awaiting_submission")
                              .order_by(Submission.submission_deadline_at)))
         appr = list(s.scalars(select(Approval).where(Approval.status == "pending")))
@@ -290,7 +294,7 @@ def render_todo(msg: str = "") -> str:
         a, c, cl = accs[x.account_id], camps[x.campaign_id], clips.get(x.clip_id)
         title = f"<div class=note>Tytuł YT: {_esc(youtube_title(cl))}</div>" if cl and x.platform == "youtube" else ""
         pub_rows.append(
-            f"<tr><td>#{x.id}</td><td>{_esc(x.platform)}<div class=note>@{_esc(a.username or a.label)}</div></td>"
+            f"<tr><td>#{x.id}<div class=note>~${prio[x.id]:.2f}</div></td><td>{_esc(x.platform)}<div class=note>@{_esc(a.username or a.label)}</div></td>"
             f"<td>{_esc(c.name[:50])}</td><td><a href='/clip/{x.clip_id}.mp4' download>⬇ pobierz</a></td>"
             f"<td><textarea rows=3 cols=34 readonly onclick='this.select()'>{_esc(x.caption)}</textarea>{title}</td>"
             f"<td><form method=post action='/todo/posted/{x.id}'><input name=url placeholder='link do posta' size=22 required>"
@@ -310,8 +314,8 @@ def render_todo(msg: str = "") -> str:
     empty = lambda n: f"<tr><td colspan={n} class=note>Nic do zrobienia.</td></tr>"  # noqa: E731
     return f"""
 {f"<div class=html>{_esc(msg)}</div>" if msg else ""}
-<section><h2>1. Do opublikowania ({len(pub)})</h2><div class=note>Pobierz klip, wrzuć na wskazane konto z tym opisem,
-wklej link do posta. (Te same pliki przychodzą też na Telegram.)</div>
+<section><h2>1. Do opublikowania ({len(pub)})</h2><div class=note>Posortowane od najcenniejszych (szacowany $ za post).
+Masz mało czasu? Zrób kilka pierwszych. Pobierz klip, wrzuć na wskazane konto z tym opisem, wklej link do posta.</div>
 <table><tr><th>#</th><th>Konto</th><th>Kampania</th><th>Plik</th><th>Opis (kliknij = zaznacz)</th><th>Link</th></tr>
 {''.join(pub_rows) or empty(6)}</table></section>
 <section><h2>2. Do zgłoszenia w marketplace ({len(sub)})</h2><div class=note>Wklej link posta w kampanii przed terminem.</div>

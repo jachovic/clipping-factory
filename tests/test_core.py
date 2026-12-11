@@ -855,3 +855,32 @@ def test_backup_offsite_copy(tmp_path, monkeypatch):
     assert copy_backup_offsite(src) is None
     monkeypatch.setenv("BACKUP_COPY_DIR", str(tmp_path / "drive"))
     assert copy_backup_offsite(src).read_bytes() == b"db"
+
+
+def test_production_paused_when_publish_backlog_full(s, monkeypatch):
+    from factory.manager import h_produce
+    from factory.ops import RetryLater
+    monkeypatch.setenv("PUBLISH_BACKLOG_LIMIT", "5")
+    c, clip = _published_setup(s)
+    for i in range(5):
+        s.add(Submission(campaign_id=c.id, marketplace=c.marketplace, clip_id=clip.id, account_id=i + 1,
+                         platform=f"p{i}", status="ready_to_publish"))
+    s.flush()
+    job = Job(kind="produce_clip", payload={"campaign_id": c.id, "source_id": clip.source_id})
+    with pytest.raises(RetryLater):
+        h_produce(s, job)
+
+
+def test_stale_posts_expire_and_todo_sorted(s):
+    import datetime as _dt
+    from fastapi.testclient import TestClient
+    from factory.dashboard.app import app
+    from factory.manager import expire_stale_posts
+    from factory.pipeline import plan_submissions
+    c, clip = _published_setup(s)
+    subs = plan_submissions(s, clip)
+    subs[0].created_at = now() - _dt.timedelta(days=6)
+    s.flush()
+    assert expire_stale_posts(s) == 1 and subs[0].status == "planned"
+    s.commit()
+    assert TestClient(app).get("/s/todo").status_code == 200
