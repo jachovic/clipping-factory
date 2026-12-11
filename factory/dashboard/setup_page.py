@@ -288,6 +288,8 @@ def render_todo(msg: str = "") -> str:
         pub = list(s.scalars(select(Submission).where(Submission.status == "ready_to_publish")))
         prio = {x.id: publish_priority(s, x) for x in pub}
         pub.sort(key=lambda x: prio[x.id], reverse=True)          # most valuable first
+        from ..accounts import split_by_capacity
+        pub, later = split_by_capacity(s, pub)                     # never more than an account's daily cap
         sub = list(s.scalars(select(Submission).where(Submission.status == "awaiting_submission")
                              .order_by(Submission.submission_deadline_at)))
         appr = list(s.scalars(select(Approval).where(Approval.status == "pending")))
@@ -321,6 +323,7 @@ def render_todo(msg: str = "") -> str:
 Masz mało czasu? Zrób kilka pierwszych. Pobierz klip, wrzuć na wskazane konto z tym opisem, wklej link do posta.</div>
 <table><tr><th>#</th><th>Konto</th><th>Kampania</th><th>Plik</th><th>Opis (kliknij = zaznacz)</th><th>Link</th></tr>
 {''.join(pub_rows) or empty(6)}</table></section>
+{"<div class=note style='padding:0 12px 12px'>Później (dzienny limit konta osiągnięty): " + str(len(later)) + " klipów — pojawią się tu jutro.</div>" if later else ""}
 <section><h2>2. Do zgłoszenia w marketplace ({len(sub)})</h2><div class=note>Wklej link posta w kampanii przed terminem.</div>
 <table><tr><th>#</th><th>Post</th><th>Kampania</th><th>Termin</th><th></th></tr>{''.join(sub_rows) or empty(5)}</table></section>
 <section><h2>3. Zgody ({len(appr)})</h2><table>{''.join(appr_rows) or empty(4)}</table></section>

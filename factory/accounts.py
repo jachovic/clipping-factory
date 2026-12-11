@@ -176,7 +176,51 @@ def into_window(t: dt.datetime) -> dt.datetime:
     return nxt.astimezone(dt.timezone.utc).replace(tzinfo=None)
 
 
+def _local_date(t: dt.datetime):
+    from zoneinfo import ZoneInfo
+    tzname, _, _ = posting_window()
+    try:
+        return t.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(tzname)).date()
+    except Exception:  # noqa: BLE001
+        return t.date()
+
+
 def next_slot(s: Session, a: SocialAccount, min_gap_h: float = 3.0) -> dt.datetime:
+    """Next publish time for an account: inside the owner's window, >= min_gap_h after the previous post,
+    and never more posts on one (local) day than the account's daily cap (incl. warm-up caps)."""
     last = s.scalar(select(func.max(Submission.scheduled_for)).where(Submission.account_id == a.id))
     t = now()
-    return into_window(max(t, last + dt.timedelta(hours=min_gap_h)) if last else t)
+    cand = into_window(max(t, last + dt.timedelta(hours=min_gap_h)) if last else t)
+    planned = [x for (x,) in s.execute(select(Submission.scheduled_for).where(
+        Submission.account_id == a.id, Submission.scheduled_for >= t - dt.timedelta(days=1),
+        Submission.status.not_in(["planned"])))]
+    per_day: dict = {}
+    for x in planned:
+        if x is not None:
+            d = _local_date(x)
+            per_day[d] = per_day.get(d, 0) + 1
+    cap = daily_cap(a)
+    for _ in range(60):                      # look ahead up to 60 days
+        if per_day.get(_local_date(cand), 0) < cap:
+            return cand
+        cand = into_window(cand.replace(hour=23, minute=59) + dt.timedelta(hours=1))   # roll to next day's window
+    return cand
+
+
+def split_by_capacity(s: Session, subs: list[Submission]) -> tuple[list[Submission], list[Submission]]:
+    """Given publish tasks in priority order: which can be posted today without exceeding any account's daily
+    cap (incl. what was already posted today), and which should wait (e.g. a missed day's backlog)."""
+    used: dict[int, int] = {}
+    now_list, later = [], []
+    for x in subs:
+        a = s.get(SocialAccount, x.account_id)
+        if a is None:
+            continue
+        if x.account_id not in used:
+            used[x.account_id] = posts_today(s, a.id)
+        if used[x.account_id] < daily_cap(a):
+            used[x.account_id] += 1
+            now_list.append(x)
+        else:
+            later.append(x)
+    return now_list, later
