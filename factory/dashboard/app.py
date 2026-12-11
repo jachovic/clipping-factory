@@ -36,7 +36,7 @@ async def same_origin_posts(request: Request, call_next):
     return await call_next(request)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
-SECTIONS = [("setup", "⚙ Konfiguracja"), ("data", "📝 Wpisz dane"), ("todo", "✅ Do zrobienia"),
+SECTIONS = [("start", "🚀 Start"), ("setup", "⚙ Konfiguracja"), ("data", "📝 Wpisz dane"), ("todo", "✅ Do zrobienia"),
             ("network", "🕸 Sieć kont"), ("overview", "Overview"), ("manager", "AI Agency Manager"), ("discovery", "Campaign Discovery"),
             ("intelligence", "Campaign Intelligence"), ("profitability", "Campaign Profitability"),
             ("integrations", "Integration Setup"), ("accounts", "Social Accounts"),
@@ -68,13 +68,13 @@ def T(title: str, cols: list[str], rows: list[list[Any]], note: str = "") -> dic
 
 
 def build(section: str, msg: str = "") -> dict[str, Any]:
-    if section in ("setup", "todo", "account_factory", "data"):
-        from .data_page import render_data
+    if section in ("setup", "todo", "account_factory", "data", "start"):
+        from .data_page import render_data, render_start
         from .setup_page import render, render_account_factory, render_todo
         with session() as s:
             o = overview(s)
         fn = {"setup": render, "todo": render_todo, "account_factory": render_account_factory,
-              "data": render_data}[section]
+              "data": render_data, "start": render_start}[section]
         return {"kpis": [], "tables": [], "html": fn(msg),
                 "run_state": o["run_state"], "pending_approvals": o["pending_approvals"]}
     with session() as s:
@@ -237,7 +237,7 @@ def login(token: str):
 
 @app.get("/", response_class=HTMLResponse)
 @app.get("/s/{section}", response_class=HTMLResponse)
-def page(request: Request, section: str = "overview", _: None = Depends(auth)):
+def page(request: Request, section: str = "start", _: None = Depends(auth)):
     if section not in dict(SECTIONS):
         raise HTTPException(404)
     ctx = build(section, request.query_params.get("msg", "")[:500])

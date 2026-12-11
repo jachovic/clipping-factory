@@ -246,3 +246,79 @@ async def data_subscription(request: Request, _: None = Depends(_auth_dep())):
         set_flag(s, "subscriptions", json.dumps(subs))
     return RedirectResponse("/s/data?msg=Subskrypcje zapisane.", status_code=303)
 
+
+
+# ------------------------------------------------------------------ start page
+def start_steps() -> list[dict]:
+    """The owner's launch checklist, ticked automatically from the database and settings."""
+    import os
+
+    from sqlalchemy import func
+
+    from ..config import settings as st
+    from ..models import Clip, SourceAsset
+    with session() as s:
+        cnt = lambda m, *w: s.scalar(select(func.count()).select_from(m).where(*w)) or 0  # noqa: E731
+        named = cnt(SocialAccount, SocialAccount.username != "", SocialAccount.status.in_(["registered", "active"]))
+        with_niche = cnt(SocialAccount, SocialAccount.niche != "", SocialAccount.status.in_(["registered", "active"]))
+        rules_ok = cnt(Campaign, Campaign.selected, Campaign.brief_complete)
+        sources = cnt(SourceAsset)
+        clips = cnt(Clip, Clip.status != "failed")
+        published = cnt(Submission, Submission.published_url.is_not(None))
+        submitted = cnt(Submission, Submission.submitted_at.is_not(None))
+        paid = cnt(LedgerEntry, LedgerEntry.kind == "revenue", LedgerEntry.status == "paid")
+        new_accounts = cnt(SocialAccount, SocialAccount.created_on.is_not(None))
+    doctor = (st.data_dir / "diagnostyka.txt")
+    doctor_ok = doctor.exists() and "WSZYSTKO GOTOWE" in doctor.read_text(encoding="utf-8")
+    return [
+        {"done": doctor_ok, "title": "Instalacja i diagnostyka", "link": "/s/setup",
+         "how": "Konfiguracja → „Pełna diagnostyka” ma pokazać WSZYSTKO GOTOWE."},
+        {"done": secret_present("CRAYO_API_KEY"), "title": "Klucz Crayo", "link": "/s/setup",
+         "how": "Crayo → Developers → Create key → wklej w Konfiguracji."},
+        {"done": secret_present("TELEGRAM_BOT_TOKEN") and bool(st.telegram_owner_id), "title": "Bot Telegram",
+         "link": "/s/setup", "how": "@BotFather → /newbot → token do Konfiguracji → /start do bota → „Wykryj moje ID”."},
+        {"done": "@" in os.environ.get("OWNER_EMAIL", ""), "title": "Twój Gmail (aliasy kont)", "link": "/s/setup",
+         "how": "Wpisz raz w Konfiguracji — asystent kont poda gotowe adresy."},
+        {"done": named >= 11, "title": f"Nazwy Twoich kont ({named}/11)", "link": "/s/data",
+         "how": "Wpisz dane → sekcja 2: @nazwa, checklista, nisza (podpowiedziana)."},
+        {"done": with_niche >= max(1, named), "title": "Nisze kont", "link": "/s/data",
+         "how": "Zostaw sugerowaną niszę albo wpisz własną i zapisz."},
+        {"done": rules_ok > 0, "title": "Dołącz do pierwszej kampanii i potwierdź zasady", "link": "/s/setup",
+         "how": "Konfiguracja → sekcja 3: dołącz w marketplace, sprawdź zasady, „Przeczytałem zasady”."},
+        {"done": sources > 0, "title": "Wgraj materiał źródłowy", "link": "/s/setup",
+         "how": "Konfiguracja → sekcja 3: „Wgraj” albo link (Drive/Dropbox pobierze się sam)."},
+        {"done": clips > 0, "title": "Pierwsze klipy gotowe", "link": "/s/factory",
+         "how": "Robią się same 10–20 min po wgraniu materiału."},
+        {"done": published > 0, "title": "Pierwszy post opublikowany", "link": "/s/todo",
+         "how": "Do zrobienia → pobierz klip, wrzuć z gotowym opisem, wklej link → „Opublikowane”."},
+        {"done": submitted > 0, "title": "Pierwsze zgłoszenie w kampanii", "link": "/s/todo",
+         "how": "Zgłoś link w marketplace od razu po publikacji → „Zgłoszone”."},
+        {"done": new_accounts > 0, "title": "Pierwsze nowe konto z fabryki kont", "link": "/s/account_factory",
+         "how": "Fabryka kont → „Załóż konto” → asystent (YouTube: 3 min)."},
+        {"done": paid > 0, "title": "Pierwsza wypłata", "link": "/s/data",
+         "how": "Gdy marketplace wypłaci: Wpisz dane → Wypłaty. Zwykle 1–2 tygodnie po zgłoszeniach."},
+    ]
+
+
+def _go(link: str) -> str:
+    return f"<a href='{_esc(link)}'><button>Przejdź</button></a>"
+
+
+def render_start(msg: str = "") -> str:
+    steps = start_steps()
+    done = sum(1 for x in steps if x["done"])
+    nxt = next((x for x in steps if not x["done"]), None)
+    rows = "".join(
+        f"<tr><td style='font-size:18px'>{'✅' if x['done'] else ('👉' if x is nxt else '⬜')}</td>"
+        f"<td><b>{_esc(x['title'])}</b><div class=note>{_esc(x['how'])}</div></td>"
+        f"<td>{'' if x['done'] else _go(x['link'])}</td></tr>"
+        for x in steps)
+    head = (f"<b>Następny krok:</b> {_esc(nxt['title'])} — {_esc(nxt['how'])} "
+            f"{_go(nxt['link'])}") if nxt else \
+        "<b>Start zakończony ✅</b> Dalej: codziennie „Do zrobienia”, raz w tygodniu „Wpisz dane → Statystyki”."
+    return f"""
+{f"<div class=html>{_esc(msg)}</div>" if msg else ""}
+<div class=html>{head}</div>
+<section><h2>Start fabryki — {done}/{len(steps)} kroków</h2><table>{rows}</table></section>
+<div class=note>Kroki odhaczają się same na podstawie tego, co fabryka widzi w bazie i ustawieniach. Poradnik: START_TUTAJ.md.</div>
+"""

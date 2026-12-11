@@ -660,3 +660,18 @@ def test_one_click_account_wizard(s):
     acc = s.get(SocialAccount, aid)
     assert acc.status == "registered" and acc.username == "cutsdaily"
     assert client.post("/af/quick/myspace", follow_redirects=False).status_code == 303
+
+
+def test_start_checklist_is_home_and_ticks(s, monkeypatch):
+    from fastapi.testclient import TestClient
+    from factory.dashboard.app import app
+    seed(s)
+    s.commit()
+    client = TestClient(app)
+    home = client.get("/").text
+    assert "Start fabryki" in home and "Następny krok" in home
+    monkeypatch.setenv("CRAYO_API_KEY", "crayo_sk_x")
+    page = client.get("/s/start").text
+    assert "crayo_sk_x" not in page
+    from factory.dashboard.data_page import start_steps
+    assert next(x for x in start_steps() if x["title"] == "Klucz Crayo")["done"]
