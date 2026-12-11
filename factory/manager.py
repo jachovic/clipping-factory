@@ -238,7 +238,10 @@ def h_growth(s: Session, job: Job) -> dict:
 
 def h_backup(s: Session, job: Job) -> dict:
     from .backup import backup_db
-    return {"file": str(backup_db())}
+    from .maintenance import copy_backup_offsite
+    path = backup_db()
+    copy = copy_backup_offsite(path)
+    return {"file": str(path), "offsite": str(copy) if copy else None}
 
 
 HANDLERS = {"discover": h_discover, "select": h_select, "inbox": h_inbox, "produce_clip": h_produce,
@@ -445,3 +448,19 @@ def h_network_review(s: Session, job: Job) -> dict:
 
 HANDLERS.update({"account_autoplan": h_account_autoplan, "network_review": h_network_review})
 SCHEDULE.update({"account_autoplan": 1440, "network_review": 10080})
+
+
+def h_maintenance(s: Session, job: Job) -> dict:
+    from .maintenance import prune, vacuum_if_due
+    out = prune(s)
+    out["vacuum"] = vacuum_if_due(s)
+    return out
+
+
+def h_watchdog(s: Session, job: Job) -> dict:
+    from .maintenance import watchdog
+    return {"problems": watchdog(s)}
+
+
+HANDLERS.update({"maintenance": h_maintenance, "watchdog": h_watchdog})
+SCHEDULE.update({"maintenance": 1440, "watchdog": 60})

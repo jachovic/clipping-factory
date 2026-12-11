@@ -816,3 +816,42 @@ def test_value_based_account_allocation(s):
     assert expected_value_per_post(s, strong, c) > expected_value_per_post(s, tt, c)
     chosen = {s.get(SocialAccount, x.account_id).label for x in assign_accounts(s, c)}
     assert "tt-strong" in chosen and "yt-x" in chosen
+
+
+def test_maintenance_prunes_files_and_rows(s, tmp_path):
+    import datetime as _dt
+    from factory.config import settings
+    from factory.maintenance import prune
+    from factory.models import AuditLog
+    old = now() - _dt.timedelta(days=100)
+    c, _ = camp.upsert_campaign(s, _cd(external_id="mnt", status="closed"))
+    f = settings.data_dir / "inbox" / "old_src.mp4"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"x" * 2048)
+    outside = tmp_path / "keep.mp4"; outside.write_bytes(b"y")
+    s.add(SourceAsset(campaign_id=c.id, path=str(f), rights="brief rights note", created_at=old))
+    s.add(SourceAsset(campaign_id=c.id, path=str(outside), rights="brief rights note", created_at=old))
+    s.add(AuditLog(actor="t", action="x", at=old))
+    s.add(Job(kind="x", status="done", finished_at=old))
+    s.flush()
+    out = prune(s)
+    assert not f.exists() and outside.exists()                # never deletes outside the data folder
+    assert out["sources_removed"] >= 1 and out["audit_rows"] >= 1 and out["job_rows"] >= 1
+
+
+def test_watchdog_alerts_once(s):
+    import datetime as _dt
+    from factory.maintenance import watchdog
+    for _ in range(6):
+        s.add(Job(kind="x", status="failed", finished_at=now(), created_at=now() - _dt.timedelta(hours=10)))
+    s.flush()
+    problems = watchdog(s)
+    assert any("nieudanych" in p for p in problems) and any("wyszukiwanie" in p for p in problems)
+
+
+def test_backup_offsite_copy(tmp_path, monkeypatch):
+    from factory.maintenance import copy_backup_offsite
+    src = tmp_path / "factory-20261211-000000.db"; src.write_bytes(b"db")
+    assert copy_backup_offsite(src) is None
+    monkeypatch.setenv("BACKUP_COPY_DIR", str(tmp_path / "drive"))
+    assert copy_backup_offsite(src).read_bytes() == b"db"
