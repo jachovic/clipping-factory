@@ -12,7 +12,7 @@ from ..config import secret_present
 from ..models import Campaign, LedgerEntry, SocialAccount, Submission, now
 from ..network import checklist_for, checklist_progress, record_metrics
 from ..ops import audit, get_flag, set_flag, session
-from .setup_page import _auth_dep, _esc
+from .setup_page import _auth_dep, _esc, quick_buttons
 
 router = APIRouter()
 RESULT_STATUSES = ["submitted", "under_review", "approved", "rejected", "earning", "pending_payout", "paid"]
@@ -67,7 +67,9 @@ def render_data(msg: str = "") -> str:
         f"<input name=username placeholder='@nazwa (wymagane)' required size=18><br>"
         f"<input name=profile_url placeholder='link do profilu' size=28><br>"
         f"<input name=email_hint placeholder='który e-mail (np. konto1@...)' size=28></td>"
-        f"<td>{checks(a)}</td><td><button>Zapisz — konto założone</button></form></td></tr>" for a in planned)
+        f"<td>{checks(a)}</td><td><button>Zapisz — konto założone</button></form>"
+        f"<div style='margin-top:6px'><a href='/af/wizard/{a.id}'><button type=button>Asystent zakładania ↗</button></a></div></td></tr>"
+        for a in planned)
     live_rows = "".join(
         f"<tr><td><b>{a.label}</b> @{_esc(a.username or '?')}<div class=note>{_esc(a.niche or 'brak niszy')} · "
         f"checklista {'/'.join(map(str, checklist_progress(a)))}</div></td>"
@@ -104,6 +106,7 @@ def render_data(msg: str = "") -> str:
 <div class=html><b>Do uzupełnienia teraz:</b> {', '.join(todo) if todo else 'nic — wszystko aktualne ✅'}.
 Nigdy nie wpisujemy tu haseł — tylko nazwy, linki, zaznaczenia i liczby z aplikacji.</div>
 
+{quick_buttons()}
 <section><h2>1. Nowe konta do założenia ({len(planned)})</h2>
 <div class=note>Fabryka sama trzyma 3 gotowe propozycje (z najbardziej opłacalnych nisz). Załóż konto według pakietu,
 wpisz dane i zapisz — od tej chwili konto dostaje klipy.</div>

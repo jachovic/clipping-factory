@@ -33,6 +33,8 @@ FIELDS: list[tuple[str, str, str, bool]] = [
     ("ANTHROPIC_API_KEY", "Anthropic API key (opcjonalnie)",
      "Włącza ocenę momentów przez AI (Claude). console.anthropic.com → API Keys. Koszt ok. $0.05–0.15 na film źródłowy, "
      "liczony w limicie wydatków.", True),
+    ("OWNER_EMAIL", "Twój adres Gmail (do aliasów kont)",
+     "Asystent zakładania kont tworzy z niego aliasy np. adres+tiktok3@gmail.com — maile trafiają do Ciebie.", False),
     ("POST_WINDOW", "Godziny wysyłania klipów do publikacji", "Twój czas lokalny, np. 9-23. Domyślnie 9-23.", False),
     ("OWNER_TIMEZONE", "Strefa czasowa", "Domyślnie Europe/Warsaw.", False),
     ("WHOP_USER_TOKEN", "Whop user token (opcjonalnie)", "Tylko dla zadań Whop bounties — można pominąć.", True),
@@ -457,6 +459,7 @@ def render_account_factory(msg: str = "") -> str:
                         f"<td class=note>{_esc(x['why'])}</td></tr>" for x in sugg)
     return f"""
 {f"<div class=html>{_esc(msg)}</div>" if msg else ""}
+{quick_buttons()}
 <div class=html><b>Jak to działa:</b> fabryka liczy, gdzie w kampaniach jest najwięcej pieniędzy przy najmniejszej
 konkurencji, i proponuje nowe konta. Konto zakładasz <b>ręcznie</b> (2–8 min, prawdziwe dane — platformy pozwalają na
 wiele kont tylko jako osobne, autentyczne kanały). Każde konto dostaje własną niszę i <b>własne</b> klipy.
@@ -512,3 +515,100 @@ def af_kit_file(slug: str, fname: str, _: None = Depends(_auth_dep())):
     if not p.exists():
         raise HTTPException(404)
     return FileResponse(p)
+
+
+# ------------------------------------------------------- one-click account wizard
+SIGNUP_URLS = {
+    "tiktok": "https://www.tiktok.com/signup",
+    "instagram": "https://www.instagram.com/accounts/emailsignup/",
+    "youtube": "https://www.youtube.com/create_channel",
+    "x": "https://x.com/i/flow/signup",
+    "facebook": "https://www.facebook.com/pages/create",
+}
+PLATFORM_NAMES = {"tiktok": "TikTok", "instagram": "Instagram", "youtube": "YouTube", "x": "X", "facebook": "Facebook"}
+
+
+def quick_buttons() -> str:
+    return "<div class=html><b>Załóż konto jednym kliknięciem:</b> " + " ".join(
+        f"<form method=post action='/af/quick/{p}' style='display:inline'><button>{n}</button></form>"
+        for p, n in PLATFORM_NAMES.items() if p != "facebook") + \
+        " <span class=note>— fabryka wybierze najlepszą niszę, przygotuje pakiet i poprowadzi Cię przez rejestrację.</span></div>"
+
+
+@router.post("/af/quick/{platform}")
+def af_quick(platform: str, _: None = Depends(_auth_dep())):
+    from ..account_planner import plan_account, recommend
+    if platform not in SIGNUP_URLS:
+        return RedirectResponse("/s/account_factory?msg=Nieznana platforma.", status_code=303)
+    with session() as s:
+        existing = s.scalar(select(SocialAccount).where(SocialAccount.platform == platform,
+                                                        SocialAccount.status == "planned"))
+        if existing is None:
+            best = next((r for r in recommend(s, top=40) if r["platform"] == platform and not r["risk"]), None) or \
+                next((r for r in recommend(s, top=40) if r["platform"] == platform), None)
+            niche, lang = (best["niche"], best["language"]) if best else ("entertainment", "en")
+            existing = plan_account(s, platform, niche, lang)
+        aid = existing.id
+    return RedirectResponse(f"/af/wizard/{aid}", status_code=303)
+
+
+@router.get("/af/wizard/{account_id}")
+def af_wizard(account_id: int, request: Request, _: None = Depends(_auth_dep())):
+    from ..account_planner import NICHE_LABEL_PL, build_kit
+    from .app import SECTIONS, overview, templates
+    with session() as s:
+        a = s.get(SocialAccount, account_id)
+        if a is None or a.status != "planned":
+            return RedirectResponse("/s/data?msg=To konto jest już założone albo nie istnieje.", status_code=303)
+        n_same = s.query(SocialAccount).filter(SocialAccount.platform == a.platform).count()
+        o = overview(s)
+        platform, niche, lang, label = a.platform, a.niche, a.language, a.label
+    kit = build_kit(platform, niche, lang)
+    slug = kit["slug"]
+    pname = PLATFORM_NAMES.get(platform, platform)
+
+    def copy(value: str, size: int = 32) -> str:
+        v = _esc(value)
+        return (f"<input value='{v}' readonly size={size} onclick='this.select()'> "
+                f"<button type=button onclick=\"navigator.clipboard.writeText(this.previousElementSibling.value);"
+                f"this.textContent='Skopiowano ✓'\">Kopiuj</button>")
+
+    names = "".join(f"<div style='margin:3px 0'>{copy(n, 22)}</div>" for n in kit["names"][:4])
+    import os
+    owner = os.environ.get("OWNER_EMAIL", "").strip()
+    if "@" in owner:
+        local, domain = owner.split("@", 1)
+        alias = f"{local.split('+')[0]}+{platform}{n_same}@{domain}"
+    else:
+        alias = f"twojmail+{platform}{n_same}@gmail.com"
+    extra = {
+        "youtube": "Kanał zakładasz pod swoim kontem Google: „Utwórz kanał” → wpisz nazwę → gotowe (bez nowego e-maila).",
+        "instagram": "Po założeniu: Ustawienia → Typ konta → przełącz na konto profesjonalne → Twórca.",
+        "tiktok": "Wybierz rejestrację e-mailem. TikTok poprosi o datę urodzenia i kod z e-maila.",
+        "x": "X poprosi o kod z e-maila i może poprosić o rozwiązanie zagadki (CAPTCHA) — to normalne.",
+    }.get(platform, "")
+    html = f"""
+<div class=html><b>Nowe konto {pname}</b> · nisza: {_esc(NICHE_LABEL_PL.get(niche, niche))} · język: {lang} · ({label})<br>
+<span class=note>Fabryka przygotowała wszystko. Weryfikację (kod e-mail/SMS, CAPTCHA) platforma wymaga od człowieka —
+to jedyne, co robisz sam.</span></div>
+<section><h2>1. Otwórz rejestrację</h2><div style='padding:10px 12px'>
+<a href='{SIGNUP_URLS[platform]}' target=_blank rel=noopener><button type=button>Otwórz rejestrację {pname} ↗</button></a>
+<div class=note style='margin-top:6px'>{_esc(extra)}</div></div></section>
+<section><h2>2. Wklejaj gotowe dane</h2><table>
+<tr><td><b>E-mail</b><div class=note>alias (+…) trafia do Twojej skrzynki — {"gotowy do wklejenia" if "@" in owner else "zamień „twojmail” na swój adres albo wpisz go raz w Konfiguracji"}</div></td><td>{copy(alias, 30)}</td></tr>
+<tr><td><b>Nazwa użytkownika</b><div class=note>pierwsza wolna z listy</div></td><td>{names}</td></tr>
+<tr><td><b>Bio</b></td><td>{copy(kit['bio'], 60)}</td></tr>
+<tr><td><b>Grafiki</b></td><td><a href='/af/kit/{_esc(slug)}/avatar.png' download><button type=button>Pobierz avatar</button></a>
+{"<a href='/af/kit/" + _esc(slug) + "/banner.png' download><button type=button>Pobierz baner</button></a>" if platform == "youtube" else ""}</td></tr>
+</table><div class=note style='padding:6px 12px'>Hasło ustaw własne i zapisz w menedżerze haseł — fabryka nigdy go nie przechowuje.
+Włącz weryfikację dwuetapową (2FA).</div></section>
+<section><h2>3. Gotowe — wpisz nazwę</h2><form method=post action='/data/account/{account_id}' style='padding:10px 12px'>
+<input name=username placeholder='@nazwa, którą wybrałeś' required size=24>
+<input name=profile_url placeholder='link do profilu (opcjonalnie)' size=30>
+<input type=hidden name=ck_created value=1><input type=hidden name=ck_avatar value=1><input type=hidden name=ck_bio value=1>
+<button>Gotowe — konto założone</button></form>
+<div class=note style='padding:0 12px 10px'>Od tej chwili konto dostaje klipy ze swojej niszy (rozgrzewka: 1 post/dzień przez 3 dni).</div></section>
+"""
+    return templates.TemplateResponse(request, "page.html", {
+        "sections": SECTIONS, "section": "account_factory", "title": f"Załóż konto {pname}", "kpis": [], "tables": [],
+        "html": html, "run_state": o["run_state"], "pending_approvals": o["pending_approvals"]})

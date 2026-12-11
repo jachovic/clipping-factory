@@ -638,3 +638,25 @@ def test_worker_lanes_and_heavy_stale_grace(s):
     heavy.locked_at = now() - _dt.timedelta(hours=7)        # really abandoned
     s.commit()
     assert recover_stale_jobs(s) == 1
+
+
+def test_one_click_account_wizard(s):
+    from fastapi.testclient import TestClient
+    from factory.dashboard.app import app
+    seed(s)
+    s.commit()
+    client = TestClient(app)
+    assert "Załóż konto jednym kliknięciem" in client.get("/s/account_factory").text
+    r = client.post("/af/quick/tiktok", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/af/wizard/")
+    page = client.get(r.headers["location"]).text
+    assert "https://www.tiktok.com/signup" in page and "Kopiuj" in page and "Pobierz avatar" in page
+    again = client.post("/af/quick/tiktok", follow_redirects=False)          # reuses the same planned account
+    assert again.headers["location"] == r.headers["location"]
+    aid = int(r.headers["location"].rsplit("/", 1)[1])
+    client.post(f"/data/account/{aid}", data={"username": "@cutsdaily", "ck_created": "1", "ck_avatar": "1",
+                                              "ck_bio": "1"}, follow_redirects=False)
+    s.expire_all()
+    acc = s.get(SocialAccount, aid)
+    assert acc.status == "registered" and acc.username == "cutsdaily"
+    assert client.post("/af/quick/myspace", follow_redirects=False).status_code == 303
