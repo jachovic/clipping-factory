@@ -1,5 +1,19 @@
 # Work report — sessions 1–4 (2026-11-20 → 2026-11-22)
 
+## Session 7 (scaling & optimisation)
+Throughput: parallel production lanes (HEAVY_WORKERS), transcript reuse, ~40% faster render, transcription limited to
+the brief's allowed footage window. Portfolio: campaign capacity grows with accounts; campaigns that don't pay are
+retired automatically. Learning: hierarchical, log-space forecasts from our own results; realized $/post in scoring;
+accounts allocated by expected $/post; concluded experiments set production defaults. Owner time: value-sorted,
+capacity-aware to-do list, production backlog gate, stale post expiry, /zadania. Cost: Crayo only where ROI >= 3x;
+age-based view-tracker cadence (~5-10x fewer credits). Ops: indexes + auto-migration, maintenance/pruning, watchdog,
+off-site backups, parser canaries (in-app + daily GitHub Action).
+Bugs found & fixed: Content Rewards sitemap index (discovery silently found 0), Vyro layout change (0 campaigns),
+campaign metadata wiped every crawl, owner rule confirmation undone every crawl, SQLite write lock held during renders,
+long jobs re-run in parallel after 30 min, deadline reminder spam, daily caps exceeded by scheduling, one bad inbox file
+blocking the inbox, hundreds of failing Crayo calls on a bad key. 10-day whole-operation simulation in the test suite.
+76 tests.
+
 ## Session 6 (account network)
 - Account Factory: market model per platform x niche x language; recommendations with conservative month-1 ranges;
   account kits (names, bio, avatar, banner, 14-day plan); 3 ready-to-create accounts kept planned automatically.

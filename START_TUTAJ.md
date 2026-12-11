@@ -89,9 +89,23 @@ Po 10–20 minutach klipy są gotowe.
 - Zajrzyj w **🕸 Sieć kont.** Konta z niskim „zdrowiem” mają opisane, co poprawić. Raport przychodzi też w poniedziałek na Telegram.
 - Załóż 1–2 nowe konta z **🏭 Fabryki kont**, jeśli masz czas.
 
+## Ustawienia skalowania (Konfiguracja, opcjonalne)
+| Ustawienie | Co robi | Domyślnie |
+|---|---|---|
+| Równoległe linie produkcji | ile klipów renderuje się naraz | wg procesora (1–3) |
+| Limit klipów czekających na publikację | powyżej fabryka wstrzymuje produkcję | 30 |
+| Folder kopii zapasowej | np. folder Google Drive — codzienna kopia bazy | brak |
+| Godziny wysyłania klipów | kiedy bot przysyła zadania | 9–23 |
+| Koszt kredytu Crayo | Crayo używane tylko gdy klip zarobi ≥3× swój koszt | nieznany = zawsze Crayo |
+
+Fabryka sama: zwiększa liczbę kampanii wraz z liczbą kont, odkłada kampanie, które nie płacą (odrzucenia, brak
+wyświetleń, brak materiału przez 3 dni, koniec budżetu), uczy się na Twoich wynikach i przydziela najlepsze konta do
+najlepiej płacących kampanii. Strażnik pisze na Telegram, gdy coś przestaje działać (np. zmiana strony marketplace).
+
 ## Raporty i sterowanie
 - Raport dzienny o 8:00, tygodniowy w poniedziałek, miesięczny 1. dnia miesiąca (Telegram).
-- Telegram: `/status`, `/report`, `/siec`, `/konta_nowe`, `/pause`, `/resume`, `/stopall`, `/help`.
+- Telegram: `/zadania` (5 najcenniejszych rzeczy teraz), `/status`, `/report`, `/siec`, `/konta_nowe`, `/pause`,
+  `/resume`, `/stopall`, `/help`.
 
 | Co | Jak |
 |---|---|
