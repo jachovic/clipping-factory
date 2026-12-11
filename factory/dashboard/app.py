@@ -80,7 +80,8 @@ def build(section: str, msg: str = "") -> dict[str, Any]:
     with session() as s:
         o = overview(s)
         ctx: dict[str, Any] = {"kpis": [], "tables": [], "html": ""}
-        camps = list(s.scalars(select(Campaign).order_by(Campaign.score.desc().nullslast())))
+        camps = list(s.scalars(select(Campaign).order_by((Campaign.status == "active").desc(),
+                                                         Campaign.score.desc().nullslast()).limit(400)))
         if section == "overview":
             ctx["kpis"] = [("Active campaigns", o["campaigns_active"]), ("New 24h", o["campaigns_new_24h"]),
                            ("Selected", o["campaigns_selected"]), ("Clips produced", o["clips_produced"]),
@@ -183,7 +184,12 @@ def build(section: str, msg: str = "") -> dict[str, Any]:
                                    [[j.id, j.kind, j.status, j.run_at.strftime("%m-%d %H:%M"), j.attempts, j.last_error[:150]]
                                     for j in jobs if section == "automation" or j.kind in ("produce_clip", "inbox", "fetch_source")]))
         elif section in ("calendar", "submissions"):
-            subs = s.scalars(select(Submission).order_by(Submission.scheduled_for if section == "calendar" else Submission.id.desc()))
+            q = select(Submission)
+            if section == "calendar":     # upcoming and recent schedule only
+                q = q.where(Submission.status.in_(["ready_to_publish", "awaiting_submission"])).order_by(Submission.scheduled_for)
+            else:
+                q = q.order_by(Submission.id.desc())
+            subs = s.scalars(q.limit(300))
             ctx["tables"].append(T("Submissions", ["#", "Campaign", "Account", "Platform", "Status", "Scheduled",
                                                    "Published URL", "Deadline", "Submitted", "Views", "Eligible", "Est. $",
                                                    "Approved $", "Paid $", "Rejection"],

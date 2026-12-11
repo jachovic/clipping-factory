@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
-from sqlalchemy import (JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text,
+from sqlalchemy import (JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text,
                         UniqueConstraint, create_engine, event)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
@@ -126,6 +126,7 @@ CLIP_STATUSES = ["planned", "in_production", "rendered", "qc_approved", "qc_reje
 
 class Clip(Base):
     __tablename__ = "clips"
+    __table_args__ = (Index("ix_clip_campaign", "campaign_id", "status"), Index("ix_clip_source", "source_id"))
     id: Mapped[int] = mapped_column(primary_key=True)
     campaign_id: Mapped[int | None] = mapped_column(ForeignKey("campaigns.id"), nullable=True)
     source_id: Mapped[int] = mapped_column(ForeignKey("source_assets.id"))
@@ -236,11 +237,14 @@ class Submission(Base):
     last_error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now, onupdate=now)
-    __table_args__ = (UniqueConstraint("campaign_id", "clip_id", "account_id"),)
+    __table_args__ = (UniqueConstraint("campaign_id", "clip_id", "account_id"),
+                      Index("ix_sub_status", "status"), Index("ix_sub_account", "account_id"),
+                      Index("ix_sub_published", "published_at"), Index("ix_sub_marketplace", "marketplace"))
 
 
 class MetricSnapshot(Base):
     __tablename__ = "metric_snapshots"
+    __table_args__ = (Index("ix_metric_sub", "submission_id", "observed_at"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     submission_id: Mapped[int] = mapped_column(ForeignKey("submissions.id"))
     observed_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
@@ -276,6 +280,7 @@ class LedgerEntry(Base):
 # ---------------------------------------------------------------- operations
 class Job(Base):
     __tablename__ = "jobs"
+    __table_args__ = (Index("ix_job_claim", "status", "run_at"), Index("ix_job_kind", "kind"))
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(64))
     payload: Mapped[dict[str, Any]] = mapped_column(default=dict)
@@ -293,6 +298,7 @@ class Job(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_log"
+    __table_args__ = (Index("ix_audit_action_at", "action", "at"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     actor: Mapped[str] = mapped_column(String(64))
@@ -392,4 +398,12 @@ def migrate() -> list[str]:
                     default = " DEFAULT '{}'" if col.name in ("checklist",) else ""
                 conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl_type}{default}'))
                 added.append(f"{table.name}.{col.name}")
+    for table in Base.metadata.sorted_tables:            # indexes added in later versions
+        if not insp.has_table(table.name):
+            continue
+        have_idx = {i["name"] for i in insp.get_indexes(table.name)}
+        for idx in table.indexes:
+            if idx.name not in have_idx:
+                idx.create(engine, checkfirst=True)
+                added.append(f"index {idx.name}")
     return added

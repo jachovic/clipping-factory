@@ -313,10 +313,19 @@ def _blend_log(own: float, n: int, prior: float, k: int = PRIOR_WEIGHT) -> float
     return math.exp(_blend(math.log1p(max(own, 0)), n, math.log1p(max(prior, 0)), k)) - 1
 
 
+_EVIDENCE_CACHE: dict[str, dict[str, Any]] | None = None   # marketplace evidence, filled once per rescore_all
+
+
 def views_prior(s: Session, c: Campaign) -> dict[str, tuple[int, float]]:
     """Scenario assumptions learned hierarchically: this campaign -> this marketplace -> global priors.
     Each level is shrunk toward the one above, so one viral post can't swing the forecast."""
-    levels = [_evidence(s, Submission.marketplace == c.marketplace),
+    if _EVIDENCE_CACHE is not None:
+        if c.marketplace not in _EVIDENCE_CACHE:
+            _EVIDENCE_CACHE[c.marketplace] = _evidence(s, Submission.marketplace == c.marketplace)
+        market_ev = _EVIDENCE_CACHE[c.marketplace]
+    else:
+        market_ev = _evidence(s, Submission.marketplace == c.marketplace)
+    levels = [market_ev,
               _evidence(s, Submission.campaign_id == c.id) if c.id else {"n_views": 0, "n_decided": 0}]
     out = {}
     for name, (views, appr) in SCENARIOS.items():
@@ -465,6 +474,15 @@ def priority_for(score: float) -> str:
 
 
 def rescore_all(s: Session) -> None:
+    global _EVIDENCE_CACHE
+    _EVIDENCE_CACHE = {}
+    try:
+        _rescore_all(s)
+    finally:
+        _EVIDENCE_CACHE = None
+
+
+def _rescore_all(s: Session) -> None:
     accounts = list(s.scalars(select(SocialAccount)))
     for c in s.scalars(select(Campaign)):
         c.profitability = profitability(s, c)      # first: the score uses it
