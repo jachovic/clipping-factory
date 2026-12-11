@@ -69,6 +69,7 @@ def missing_essentials() -> list[str]:
 
 
 def _rules_row(c) -> str:
+    from ..campaigns import fmt_window
     """Per-campaign form for rules that are only visible after login on the marketplace."""
     ok = "✅ zasady potwierdzone" if c.brief_complete else \
         "⚠ wstępnie wypełnione z opisu briefu — sprawdź z pełnymi zasadami po zalogowaniu i potwierdź"
@@ -80,6 +81,8 @@ def _rules_row(c) -> str:
             f"<input name=disclosure value='{_esc(' '.join(c.required_disclosures or []))}' placeholder='dopisek np. #ad' size=12>"
             f"<input name=min_s value='{_esc(c.min_duration_s or '')}' placeholder='min s' size=4>"
             f"<input name=max_s value='{_esc(c.max_duration_s or '')}' placeholder='max s' size=4>"
+            f"<input name=window value='{_esc(fmt_window((c.raw or {}).get('source_window')))}' "
+            f"placeholder='fragment: np. 2:56:29-' size=14 title='Dozwolony fragment materiału (od-do); puste = cały'>"
             f"<label><input type=checkbox name=rules_ok value=1 {'checked' if c.brief_complete else ''}> Przeczytałem zasady</label>"
             f"<button>Zapisz zasady</button></form></td></tr>")
 
@@ -392,6 +395,9 @@ async def campaign_rules(campaign_id: int, request: Request, _: None = Depends(_
         d = str(form.get("disclosure", "")).strip()
         c.required_disclosures = [d] if d else []
         c.min_duration_s, c.max_duration_s = num("min_s"), num("max_s")
+        from ..campaigns import parse_window
+        win = parse_window(str(form.get("window", "")))
+        c.raw = {**(c.raw or {}), "source_window": win}
         fetched = 0
         if form.get("rules_ok"):
             if not c.brief_complete:   # first confirmation: fetch direct-download footage linked in the brief

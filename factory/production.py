@@ -70,21 +70,25 @@ import threading
 _model_lock = threading.Lock()   # one transcription at a time per process; rendering runs in parallel
 
 
-def transcribe(s: Session, src: SourceAsset, language: str | None = None) -> dict[str, Any]:
-    if src.transcript.get("words"):
+def transcribe(s: Session, src: SourceAsset, language: str | None = None,
+               window: list[float | None] | None = None) -> dict[str, Any]:
+    """Word-level transcript. With a window (allowed part of the source per the brief) only that part is
+    transcribed — faster on long streams and no clips from footage the campaign forbids."""
+    win = list(window) if window else None
+    if src.transcript.get("words") and src.transcript.get("window") == win:
         return src.transcript
     # same file already transcribed (e.g. uploaded for two campaigns) -> reuse, don't recompute
     if src.sha256:
         twin = s.query(SourceAsset).filter(SourceAsset.sha256 == src.sha256, SourceAsset.id != src.id).all()
-        done = next((t for t in twin if (t.transcript or {}).get("words")), None)
+        done = next((t for t in twin if (t.transcript or {}).get("words") and t.transcript.get("window") == win), None)
         if done is not None:
             src.transcript = dict(done.transcript, reused_from=done.id)
             return src.transcript
     with _model_lock:
-        return _transcribe_locked(src, language)
+        return _transcribe_locked(src, language, win)
 
 
-def _transcribe_locked(src: SourceAsset, language: str | None) -> dict[str, Any]:
+def _transcribe_locked(src: SourceAsset, language: str | None, window: list[float | None] | None = None) -> dict[str, Any]:
     global _model
     from faster_whisper import WhisperModel
     if _model is None:
@@ -93,18 +97,24 @@ def _transcribe_locked(src: SourceAsset, language: str | None) -> dict[str, Any]
                               download_root=str(settings.data_dir / "models"))
     # decode with our own ffmpeg (16 kHz mono float32) instead of faster-whisper's PyAV path
     import numpy as np
-    pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", src.path, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
-                         capture_output=True, check=True).stdout
+    cut = []
+    offset = 0.0
+    if window:
+        offset = float(window[0] or 0)
+        cut = ["-ss", f"{offset:.2f}"] + (["-to", f"{float(window[1]):.2f}"] if window[1] else [])
+    pcm = subprocess.run(["ffmpeg", "-v", "error", *cut, "-i", src.path, "-vn", "-ac", "1", "-ar", "16000",
+                          "-f", "f32le", "-"], capture_output=True, check=True).stdout
     audio = np.frombuffer(pcm, dtype=np.float32)
     segments, info = _model.transcribe(audio, language=language or None, word_timestamps=True,
                                        vad_filter=True, beam_size=1)
     words, segs = [], []
     for seg in segments:
-        segs.append({"start": seg.start, "end": seg.end, "text": seg.text.strip()})
+        segs.append({"start": float(seg.start) + offset, "end": float(seg.end) + offset, "text": seg.text.strip()})
         for w in seg.words or []:
-            words.append({"w": w.word.strip(), "s": round(w.start, 3), "e": round(w.end, 3),
-                          "p": round(w.probability, 3)})
-    src.transcript = {"language": info.language, "words": words, "segments": segs, "engine": f"faster-whisper/{settings.whisper_model}"}
+            words.append({"w": w.word.strip(), "s": round(float(w.start) + offset, 3), "e": round(float(w.end) + offset, 3),
+                          "p": round(float(w.probability), 3)})
+    src.transcript = {"language": info.language, "words": words, "segments": segs, "window": window,
+                      "engine": f"faster-whisper/{settings.whisper_model}"}
     return src.transcript
 
 
@@ -387,7 +397,8 @@ def learned_prefs(s: Session) -> dict[str, str]:
 
 def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: int = 2,
                   variant: str = "v1", style: dict[str, Any] | None = None) -> list[Clip]:
-    transcribe(s, src, language=(campaign.language if campaign and campaign.language else None))
+    transcribe(s, src, language=(campaign.language if campaign and campaign.language else None),
+               window=(campaign.raw or {}).get("source_window") if campaign else None)
     s.commit()
     from . import ai_rank
     if ai_rank.enabled():

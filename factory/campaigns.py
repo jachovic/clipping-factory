@@ -65,6 +65,45 @@ def _secs(n: str, unit: str) -> float:
     return float(n) * (60 if unit.lower().startswith("min") else 1)
 
 
+_TS = r"(\d{1,2}:\d{2}(?::\d{2})?)"
+
+
+def _ts(v: str) -> float:
+    parts = [float(x) for x in v.split(":")]
+    return parts[0] * 3600 + parts[1] * 60 + parts[2] if len(parts) == 3 else parts[0] * 60 + parts[1]
+
+
+def extract_window(text: str) -> list[float | None] | None:
+    """Allowed part of the source, e.g. 'any footage from 2:56:29 until the end', 'between 10:00 and 45:30'."""
+    low = (text or "").lower()
+    m = re.search(rf"(?:from|after|starting at|starts at)\s*{_TS}\s*(?:until|till|to|-|–)?\s*(?:the\s+)?(?:end|{_TS})?", low)
+    if m:
+        end = _ts(m.group(2)) if m.group(2) else None
+        return [_ts(m.group(1)), end]
+    m = re.search(rf"between\s*{_TS}\s*(?:and|-|–)\s*{_TS}", low)
+    if m:
+        return [_ts(m.group(1)), _ts(m.group(2))]
+    return None
+
+
+def parse_window(value: str) -> list[float | None] | None:
+    """Owner's form input: '2:56:29-' or '10:00-45:30' or '' (whole video)."""
+    v = (value or "").strip().replace(" ", "").replace("–", "-")
+    if not v:
+        return None
+    m = re.fullmatch(rf"{_TS}-{_TS}?", v)
+    if not m:
+        return None
+    return [_ts(m.group(1)), _ts(m.group(2)) if m.group(2) else None]
+
+
+def fmt_window(w: list[float | None] | None) -> str:
+    if not w:
+        return ""
+    f = lambda x: f"{int(x // 3600)}:{int(x % 3600 // 60):02d}:{int(x % 60):02d}"  # noqa: E731
+    return f"{f(w[0])}-{f(w[1]) if w[1] is not None else ''}"
+
+
 def extract_rules(text: str) -> dict[str, Any]:
     """Best-effort rules from a brief's text. Only a suggestion: the owner confirms on the setup page."""
     t = text or ""
@@ -88,6 +127,7 @@ def extract_rules(text: str) -> dict[str, Any]:
     if m and out["min_s"] is None:
         out["min_s"] = _secs(m.group(1), m.group(2))
     out["hashtags"] = out["hashtags"][:8]
+    out["window"] = extract_window(t)
     return out
 
 
@@ -101,6 +141,8 @@ def prefill_rules(c: Campaign) -> None:
     c.required_disclosures = c.required_disclosures or r["disclosures"]
     c.min_duration_s = c.min_duration_s or r["min_s"]
     c.max_duration_s = c.max_duration_s or r["max_s"]
+    if r.get("window") and not (c.raw or {}).get("source_window"):
+        c.raw = {**(c.raw or {}), "source_window": r["window"]}
 
 
 # ------------------------------------------------------------------- ingest
@@ -123,7 +165,9 @@ def upsert_campaign(s: Session, d: CampaignData) -> tuple[Campaign, list[str]]:
             if new is not None and old != new:
                 changes[f] = {"old": old, "new": new}
         for k, v in data.items():
-            if v is not None and v != "" and v != []:
+            if k == "raw":
+                c.raw = {**(c.raw or {}), **(v or {})}    # merge: keep our own keys (selected_at, retired_at, ...)
+            elif v is not None and v != "" and v != []:
                 setattr(c, k, v)
         c.last_seen_at = now()
         if changes:

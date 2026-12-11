@@ -986,3 +986,19 @@ def test_metrics_refresh_cadence(s):
     assert not metrics_due(s, sub)                                 # 2 h ago, young post -> wait for 6 h
     sub.published_at = now() - _dt.timedelta(days=40)
     assert not metrics_due(s, sub)                                 # past the earning window
+
+
+def test_source_window_from_brief_and_form():
+    assert camp.extract_window("Any footage from 2:56:29 until the end of stream is acceptable.") == [10589.0, None]
+    assert camp.extract_window("Clip only between 10:00 and 45:30 of the podcast") == [600.0, 2730.0]
+    assert camp.extract_window("Clip anything you like") is None
+    assert camp.parse_window("2:56:29-") == [10589.0, None]
+    assert camp.parse_window("10:00-45:30") == [600.0, 2730.0]
+    assert camp.fmt_window([10589.0, None]) == "2:56:29-"
+
+
+def test_upsert_keeps_our_raw_keys(s):
+    c, _ = camp.upsert_campaign(s, _cd(external_id="rk"))
+    c.raw = {**c.raw, "selected_at": "2026-12-01T00:00:00", "retired_at": "2026-12-02T00:00:00"}
+    camp.upsert_campaign(s, _cd(external_id="rk", raw={"detail": {"x": 1}}))
+    assert c.raw["selected_at"] and c.raw["retired_at"] and c.raw["detail"] == {"x": 1}
