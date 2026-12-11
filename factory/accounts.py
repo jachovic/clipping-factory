@@ -43,6 +43,55 @@ def account_fit(a: SocialAccount, c: Campaign) -> tuple[float, str]:
     return score, ", ".join(reasons) or "eligible"
 
 
+NEW_ACCOUNT_VIEWS = 1_500      # prior: median views of a post on an account we know nothing about
+
+
+def platform_cpm(c: Campaign, platform: str) -> float:
+    """The campaign's rate on this specific platform (Content Rewards pays per platform), else its headline CPM."""
+    for m in ((c.raw or {}).get("detail") or {}).get("payoutModel") or []:
+        if m.get("platform") == platform and m.get("rate"):
+            return m["rate"] / 100
+    if c.payment_model == "fixed":
+        return (c.fixed_reward_usd or 0) * 1000 / max(1, NEW_ACCOUNT_VIEWS)   # comparable $ per 1k views
+    return c.cpm_usd or 0.0
+
+
+def account_expected_views(s: Session, a: SocialAccount) -> float:
+    """Typical views per post for this account: its own results shrunk toward the platform's (log scale)."""
+    import math
+    import statistics
+
+    def med(where) -> tuple[float, int]:
+        vals = [float(e if e is not None else v) for v, e in s.execute(
+            select(Submission.views, Submission.eligible_views).where(Submission.published_at.is_not(None), where)).all()
+            if (e if e is not None else v) is not None]
+        return (statistics.median(vals), len(vals)) if vals else (0.0, 0)
+
+    def blend(own: float, n: int, prior: float, k: int = 8) -> float:
+        return math.exp((n * math.log1p(own) + k * math.log1p(prior)) / (n + k)) - 1
+
+    plat, n_plat = med(Submission.platform == a.platform)
+    prior = blend(plat, n_plat, NEW_ACCOUNT_VIEWS) if n_plat else NEW_ACCOUNT_VIEWS
+    own, n_own = med(Submission.account_id == a.id)
+    if not n_own and a.avg_views:          # weekly stats typed in by the owner
+        own, n_own = a.avg_views, 3
+    return blend(own, n_own, prior) if n_own else prior
+
+
+def expected_value_per_post(s: Session, a: SocialAccount, c: Campaign) -> float:
+    from .campaigns import clip_gross
+    views = account_expected_views(s, a)
+    rate = platform_cpm(c, a.platform)
+    if c.payment_model == "cpm" and rate:
+        gross = views * rate / 1000
+        if c.min_payout_usd and gross < c.min_payout_usd:
+            gross *= 0.3          # often below the payout threshold -> only the better posts earn
+        if c.max_payout_per_video_usd:
+            gross = min(gross, c.max_payout_per_video_usd)
+        return gross
+    return clip_gross(c, int(views))
+
+
 def assign_accounts(s: Session, c: Campaign) -> list[Assignment]:
     existing = list(s.scalars(select(Assignment).where(Assignment.campaign_id == c.id, Assignment.active)))
     if len(existing) >= MAX_ACCOUNTS_PER_CAMPAIGN:
@@ -56,7 +105,10 @@ def assign_accounts(s: Session, c: Campaign) -> list[Assignment]:
             continue
         fit, why = account_fit(a, c)
         if fit > 0:
-            candidates.append((fit - 0.3 * load.get(a.id, 0), a, why))
+            ev = expected_value_per_post(s, a, c)
+            # expected $ per post drives the choice; niche fit and current load adjust it
+            key = (0.2 + ev) * (1 + 0.15 * fit) / (1 + 0.3 * load.get(a.id, 0))
+            candidates.append((key, a, f"{why}; ~${ev:.2f}/post"))
     candidates.sort(key=lambda t: t[0], reverse=True)
     # one account per platform first (spread), then fill
     chosen, platforms = [], set()

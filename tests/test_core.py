@@ -799,3 +799,20 @@ def test_consistent_results_move_forecast(s):
                          status="approved", published_at=now(), views=20000))
     s.flush()
     assert views_prior(s, c)["expected"][0] > 3 * SCENARIOS["expected"][0]
+
+
+def test_value_based_account_allocation(s):
+    from factory.accounts import assign_accounts, expected_value_per_post, platform_cpm
+    c, _ = camp.upsert_campaign(s, _cd(external_id="pp", platforms=["tiktok", "youtube"], cpm_usd=1.0,
+                                       raw={"detail": {"payoutModel": [{"platform": "tiktok", "rate": 100},
+                                                                       {"platform": "youtube", "rate": 300}]}}))
+    assert platform_cpm(c, "youtube") == 3.0 and platform_cpm(c, "tiktok") == 1.0
+    yt = SocialAccount(platform="youtube", label="yt-x", username="y", status="active", language="en")
+    tt = SocialAccount(platform="tiktok", label="tt-x", username="t", status="active", language="en")
+    strong = SocialAccount(platform="tiktok", label="tt-strong", username="ts", status="active", language="en",
+                           avg_views=60_000)
+    s.add_all([yt, tt, strong]); s.flush()
+    assert expected_value_per_post(s, yt, c) > expected_value_per_post(s, tt, c)
+    assert expected_value_per_post(s, strong, c) > expected_value_per_post(s, tt, c)
+    chosen = {s.get(SocialAccount, x.account_id).label for x in assign_accounts(s, c)}
+    assert "tt-strong" in chosen and "yt-x" in chosen
