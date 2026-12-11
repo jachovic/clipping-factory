@@ -675,3 +675,45 @@ def test_start_checklist_is_home_and_ticks(s, monkeypatch):
     assert "crayo_sk_x" not in page
     from factory.dashboard.data_page import start_steps
     assert next(x for x in start_steps() if x["title"] == "Klucz Crayo")["done"]
+
+
+def test_transcript_reused_for_identical_file(s):
+    from factory.production import transcribe
+    a = SourceAsset(path="/x/a.mp4", rights="brief u", sha256="abc", transcript={"words": [{"w": "hi", "s": 0, "e": 1, "p": 1}]})
+    b = SourceAsset(path="/x/b.mp4", rights="brief v", sha256="abc", transcript={})
+    s.add_all([a, b])
+    s.flush()
+    t = transcribe(s, b)                 # would need the Whisper model if not reused
+    assert t["words"][0]["w"] == "hi" and t["reused_from"] == a.id
+
+
+def test_heavy_workers_setting(monkeypatch):
+    from factory.cli import heavy_workers
+    monkeypatch.setenv("HEAVY_WORKERS", "3")
+    assert heavy_workers() == 3
+    monkeypatch.delenv("HEAVY_WORKERS")
+    assert 1 <= heavy_workers() <= 3
+
+
+def test_light_lane_can_write_while_heavy_holds_session(s):
+    """A long production must not block other threads' writes (SQLite write lock released per clip)."""
+    import threading
+    from factory.ops import session as new_session
+    c, _ = camp.upsert_campaign(s, _cd(external_id="lock"))
+    src = SourceAsset(campaign_id=c.id, path="/x.mp4", rights="brief rights note")
+    s.add(src)
+    s.commit()
+    clip = Clip(campaign_id=c.id, source_id=src.id, status="in_production")
+    s.add(clip)
+    s.commit()                      # what produce_local now does before rendering
+    errors = []
+
+    def other_lane():
+        try:
+            with new_session() as s2:
+                enqueue(s2, "deadlines")
+        except Exception as e:      # noqa: BLE001
+            errors.append(e)
+    t = threading.Thread(target=other_lane)
+    t.start(); t.join(20)
+    assert not errors

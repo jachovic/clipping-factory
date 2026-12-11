@@ -351,7 +351,7 @@ class Setting(Base):
 # ------------------------------------------------------------------ engine
 _url = settings.db_url
 engine = create_engine(_url, future=True,
-                       connect_args={"check_same_thread": False, "timeout": 30} if _url.startswith("sqlite") else {})
+                       connect_args={"check_same_thread": False, "timeout": 60} if _url.startswith("sqlite") else {})
 
 if _url.startswith("sqlite"):
     @event.listens_for(engine, "connect")

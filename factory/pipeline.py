@@ -92,6 +92,7 @@ def produce_crayo(s: Session, c: Campaign, src: SourceAsset, n: int) -> list[Cli
     after = cr.account()["credits"]
     spent = {k: before[k] - after[k] for k in before if before[k] != after[k]}
     audit(s, "crayo", "autoclip_credits", "campaign", c.id, credits_delta=spent)
+    s.commit()
     out = []
     for item in j["clips"][:n]:
         exp = cr.export(item["project_id"])
@@ -111,6 +112,7 @@ def produce_crayo(s: Session, c: Campaign, src: SourceAsset, n: int) -> list[Cli
         s.flush()
         record_cost(s, "crayo_credits", cost, f"export {exp['id']} credits={exp.get('credits_charged')}",
                     campaign_id=c.id, clip_id=clip.id)
+        s.commit()          # don't hold the SQLite write lock while the next export renders
         out.append(clip)
     return out
 

@@ -65,9 +65,26 @@ def ingest_source(s: Session, path: str | Path, rights: str, campaign_id: int | 
 _model = None
 
 
+import threading
+
+_model_lock = threading.Lock()   # one transcription at a time per process; rendering runs in parallel
+
+
 def transcribe(s: Session, src: SourceAsset, language: str | None = None) -> dict[str, Any]:
     if src.transcript.get("words"):
         return src.transcript
+    # same file already transcribed (e.g. uploaded for two campaigns) -> reuse, don't recompute
+    if src.sha256:
+        twin = s.query(SourceAsset).filter(SourceAsset.sha256 == src.sha256, SourceAsset.id != src.id).all()
+        done = next((t for t in twin if (t.transcript or {}).get("words")), None)
+        if done is not None:
+            src.transcript = dict(done.transcript, reused_from=done.id)
+            return src.transcript
+    with _model_lock:
+        return _transcribe_locked(src, language)
+
+
+def _transcribe_locked(src: SourceAsset, language: str | None) -> dict[str, Any]:
     global _model
     from faster_whisper import WhisperModel
     if _model is None:
@@ -354,6 +371,7 @@ def fingerprint_distance(a: str, b: str) -> float:
 def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: int = 2,
                   variant: str = "v1", style: dict[str, Any] | None = None) -> list[Clip]:
     transcribe(s, src, language=(campaign.language if campaign and campaign.language else None))
+    s.commit()
     from . import ai_rank
     if ai_rank.enabled():
         candidates = detect_moments(src, campaign, n=ai_rank.MAX_CANDIDATES)
@@ -366,7 +384,7 @@ def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: in
                     start_s=m.start, end_s=m.end, moment_score=m.score, moment_breakdown=m.breakdown,
                     hook=m.hook, text=m.text, variant=variant, status="in_production")
         s.add(clip)
-        s.flush()
+        s.commit()          # release the SQLite write lock before the long render (other lanes keep writing)
         out = settings.data_dir / "clips" / f"c{clip.campaign_id or 0}" / f"clip{clip.id}_{variant}.mp4"
         try:
             render_clip(src, m, out, style=style)
@@ -377,6 +395,7 @@ def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: in
         except Exception as e:  # noqa: BLE001
             clip.status = "failed"
             clip.qc_report = {"error": str(e)[:500]}
+        s.commit()
         clips.append(clip)
     return clips
 

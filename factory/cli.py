@@ -150,6 +150,16 @@ def main(argv: list[str] | None = None) -> None:
         print(backup_db())
 
 
+def heavy_workers() -> int:
+    """Parallel production lanes: HEAVY_WORKERS env, else 1 per 6 CPU cores (1..3)."""
+    import os
+    try:
+        n = int(os.environ.get("HEAVY_WORKERS", "0"))
+    except ValueError:
+        n = 0
+    return n if n > 0 else max(1, min(3, (os.cpu_count() or 2) // 6))
+
+
 def run_all(port: int) -> None:
     """Single-machine mode. Each component runs in a supervised thread that restarts after a crash."""
     import threading
@@ -179,7 +189,8 @@ def run_all(port: int) -> None:
         threading.Thread(target=loop, name=name, daemon=True).start()
 
     supervised("worker-light", lambda: worker_loop(lane="light"))   # deadlines, publishing, discovery stay responsive
-    supervised("worker-heavy", lambda: worker_loop(lane="heavy"))   # transcription/rendering/downloads
+    for i in range(heavy_workers()):                                 # transcription/rendering/downloads
+        supervised(f"worker-heavy-{i + 1}", lambda: worker_loop(lane="heavy"))
 
     def telegram_when_configured():
         # the bot starts as soon as a token is saved on the setup page — no restart needed
