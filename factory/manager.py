@@ -34,21 +34,80 @@ def h_discover(s: Session, job: Job) -> dict:
     return res
 
 
+def selection_capacity(s: Session) -> int:
+    """How many campaigns to work at once: grows with the number of usable accounts (MAX_SELECTED overrides)."""
+    import os
+    from .models import SocialAccount
+    try:
+        forced = int(os.environ.get("MAX_SELECTED", "0"))
+    except ValueError:
+        forced = 0
+    if forced > 0:
+        return forced
+    n = s.scalar(select(func.count()).select_from(SocialAccount).where(
+        SocialAccount.status.in_(["registered", "active"]), SocialAccount.username != "")) or 0
+    return max(2, min(15, 2 + n // 3))
+
+
+def _deselect(s: Session, c: Campaign, reason: str) -> None:
+    from .models import Assignment
+    c.selected = False
+    c.raw = {**(c.raw or {}), "retired_reason": reason, "retired_at": now().isoformat()}
+    for a in s.scalars(select(Assignment).where(Assignment.campaign_id == c.id, Assignment.active)):
+        a.active = False
+    audit(s, "manager", "campaign_retired", "campaign", c.id, reason=reason)
+    notify(s, "campaign_change", f"Kampania #{c.id} „{c.name[:50]}” odłożona: {reason}. Konta przechodzą do lepszych kampanii.")
+
+
+def retire_campaigns(s: Session) -> list[int]:
+    """Free capacity from campaigns that are not working for us."""
+    out = []
+    for c in s.scalars(select(Campaign).where(Campaign.selected)):
+        if c.status != "active":
+            c.selected = False
+            out.append(c.id)
+            continue
+        subs = list(s.scalars(select(Submission).where(Submission.campaign_id == c.id)))
+        decided = [x for x in subs if x.status in ("approved", "rejected", "earning", "pending_payout", "paid")]
+        rejected = sum(1 for x in decided if x.status == "rejected")
+        old_posts = [x for x in subs if x.published_at and x.published_at < now() - dt.timedelta(days=7)]
+        reason = ""
+        if len(decided) >= 5 and rejected / len(decided) > 0.5:
+            reason = f"{rejected}/{len(decided)} klipów odrzuconych"
+        elif len(old_posts) >= 8 and not any((x.eligible_views or 0) > 0 or x.status in ("approved", "earning", "paid")
+                                             for x in subs):
+            reason = f"{len(old_posts)} postów po tygodniu bez kwalifikowanych wyświetleń"
+        elif c.budget_total_usd and c.budget_available_usd is not None and c.budget_available_usd < 0.05 * c.budget_total_usd:
+            reason = f"budżet prawie wyczerpany (${c.budget_available_usd:.0f})"
+        else:
+            sel_at = (c.raw or {}).get("selected_at")
+            has_source = s.scalar(select(func.count()).select_from(SourceAsset).where(SourceAsset.campaign_id == c.id))
+            if sel_at and not has_source and dt.datetime.fromisoformat(sel_at) < now() - dt.timedelta(days=3):
+                reason = "3 dni bez materiału źródłowego"
+        if reason:
+            _deselect(s, c, reason)
+            out.append(c.id)
+    return out
+
+
 def h_select(s: Session, job: Job) -> dict:
     """Pick the best HIGH-priority campaigns we are eligible for; ask for source material."""
+    retired = retire_campaigns(s)
     selected = list(s.scalars(select(Campaign).where(Campaign.selected, Campaign.status == "active")))
-    for c in s.scalars(select(Campaign).where(Campaign.selected, Campaign.status != "active")):
-        c.selected = False
+    capacity = selection_capacity(s)
     picked = []
-    for c in camp.recommend_allocation(s, top=20):
-        if len(selected) + len(picked) >= MAX_SELECTED:
+    for c in camp.recommend_allocation(s, top=40):
+        if len(selected) + len(picked) >= capacity:
             break
         row = s.get(Campaign, c["id"])
-        if row.selected or row.priority != "HIGH":
+        retired_at = (row.raw or {}).get("retired_at")
+        if row.selected or row.priority != "HIGH" or (
+                retired_at and dt.datetime.fromisoformat(retired_at) > now() - dt.timedelta(days=14)):
             continue
         if not assign_accounts(s, row):
             continue
         row.selected = True
+        row.raw = {**(row.raw or {}), "selected_at": now().isoformat()}
         picked.append(row)
         (INBOX / str(row.id)).mkdir(parents=True, exist_ok=True)
         audit(s, "manager", "campaign_selected", "campaign", row.id, score=row.score)
@@ -57,7 +116,7 @@ def h_select(s: Session, job: Job) -> dict:
                                   + (f"Footage named in the brief: {', '.join(row.source_links[:5])}\n" if row.source_links else "")
                                   + f"2) Put the official source video(s) from its brief into "
                                   f"data/inbox/{row.id}/ (or /source {row.id} <direct-url>).")
-    return {"selected": [c.id for c in picked]}
+    return {"selected": [c.id for c in picked], "retired": retired, "capacity": capacity}
 
 
 def h_inbox(s: Session, job: Job) -> dict:

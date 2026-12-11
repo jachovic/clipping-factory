@@ -717,3 +717,46 @@ def test_light_lane_can_write_while_heavy_holds_session(s):
     t = threading.Thread(target=other_lane)
     t.start(); t.join(20)
     assert not errors
+
+
+def test_selection_capacity_scales_with_accounts(s, monkeypatch):
+    from factory.manager import selection_capacity
+    seed(s)
+    assert selection_capacity(s) == 2                     # no named accounts yet
+    for i, a in enumerate(s.query(SocialAccount).all()):
+        a.username, a.status = f"acc{i}", "active"
+    s.flush()
+    assert selection_capacity(s) == 2 + 11 // 3
+    monkeypatch.setenv("MAX_SELECTED", "9")
+    assert selection_capacity(s) == 9
+
+
+def test_retire_underperforming_campaign(s):
+    import datetime as _dt
+    from factory.manager import retire_campaigns
+    from factory.models import Assignment
+    from factory.pipeline import plan_submissions
+    c, clip = _published_setup(s)
+    c.selected = True
+    subs = plan_submissions(s, clip)
+    for x in subs:
+        x.status = "rejected"
+    for i in range(5 - len(subs)):
+        extra = Clip(campaign_id=c.id, source_id=clip.source_id, status="published")
+        s.add(extra); s.flush()
+        s.add(Submission(campaign_id=c.id, marketplace=c.marketplace, clip_id=extra.id,
+                         account_id=subs[0].account_id, platform="tiktok", status="rejected"))
+    s.flush()
+    assert c.id in retire_campaigns(s)
+    assert not c.selected and "odrzuconych" in c.raw["retired_reason"]
+    assert s.query(Assignment).filter(Assignment.campaign_id == c.id, Assignment.active).count() == 0
+
+
+def test_retire_campaign_without_source_after_3_days(s):
+    import datetime as _dt
+    from factory.manager import retire_campaigns
+    c, _ = camp.upsert_campaign(s, _cd(external_id="nosrc"))
+    c.selected = True
+    c.raw = {"selected_at": (now() - _dt.timedelta(days=4)).isoformat()}
+    s.flush()
+    assert c.id in retire_campaigns(s) and "materiału" in c.raw["retired_reason"]
