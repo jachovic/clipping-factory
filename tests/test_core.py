@@ -760,3 +760,42 @@ def test_retire_campaign_without_source_after_3_days(s):
     c.raw = {"selected_at": (now() - _dt.timedelta(days=4)).isoformat()}
     s.flush()
     assert c.id in retire_campaigns(s) and "materiału" in c.raw["retired_reason"]
+
+
+def test_learned_priors_shrink_toward_global(s):
+    from factory.campaigns import SCENARIOS, views_prior
+    c, clip = _published_setup(s)
+    base = views_prior(s, c)
+    assert base["expected"][0] == SCENARIOS["expected"][0]
+    from factory.pipeline import plan_submissions
+    sub = plan_submissions(s, clip)[0]
+    sub.published_at, sub.views, sub.eligible_views, sub.status = now(), 900_000, 900_000, "approved"
+    s.flush()
+    one = views_prior(s, c)["expected"][0]
+    assert SCENARIOS["expected"][0] < one < 15_000       # one viral post moves the forecast only a little
+
+
+def test_realized_earnings_raise_score(s):
+    from factory.pipeline import plan_submissions
+    seed(s)
+    c, clip = _published_setup(s)
+    camp.rescore_all(s)
+    before = c.score_breakdown["expected_value"]
+    for i in range(6):
+        k = Clip(campaign_id=c.id, source_id=clip.source_id, status="published"); s.add(k); s.flush()
+        s.add(Submission(campaign_id=c.id, marketplace=c.marketplace, clip_id=k.id, account_id=1, platform="tiktok",
+                         status="paid", published_at=now(), earnings_paid_usd=40.0, views=20000, eligible_views=20000))
+    s.flush()
+    camp.rescore_all(s)
+    assert c.score_breakdown["expected_value"] >= before
+
+
+def test_consistent_results_move_forecast(s):
+    from factory.campaigns import SCENARIOS, views_prior
+    c, clip = _published_setup(s)
+    for i in range(20):
+        k = Clip(campaign_id=c.id, source_id=clip.source_id, status="published"); s.add(k); s.flush()
+        s.add(Submission(campaign_id=c.id, marketplace=c.marketplace, clip_id=k.id, account_id=1, platform="tiktok",
+                         status="approved", published_at=now(), views=20000))
+    s.flush()
+    assert views_prior(s, c)["expected"][0] > 3 * SCENARIOS["expected"][0]

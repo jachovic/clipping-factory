@@ -259,18 +259,64 @@ DEFAULT_PRODUCTION_MIN_PER_CLIP = 12   # operator/agent minutes incl. QC and pos
 DEFAULT_VARIABLE_COST_PER_CLIP = 0.05  # local engine: compute/storage; Crayo cost added when used
 
 
+PRIOR_WEIGHT = 10        # pseudo-observations given to the level above (shrinkage strength)
+DECIDED = ("approved", "rejected", "earning", "pending_payout", "paid")
+
+
+def _quantile(xs: list[float], p: float) -> float:
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(p * len(xs)))] if xs else 0.0
+
+
+def _evidence(s: Session, *where: Any) -> dict[str, Any]:
+    """Our own outcomes: earning views per post (marketplace-confirmed eligible views when known, else public
+    views) and the approval rate."""
+    rows = s.execute(select(Submission.views, Submission.eligible_views, Submission.status).where(
+        Submission.published_at.is_not(None), *where)).all()
+    views = [float(e if e is not None else v) for v, e, _ in rows if (e if e is not None else v) is not None]
+    decided = [st for *_, st in rows if st in DECIDED]
+    return {"views": views, "n_views": len(views), "n_decided": len(decided),
+            "approval": (sum(st != "rejected" for st in decided) / len(decided)) if decided else None}
+
+
+def _blend(own: float, n: int, prior: float, k: int = PRIOR_WEIGHT) -> float:
+    return (n * own + k * prior) / (n + k)
+
+
+def _blend_log(own: float, n: int, prior: float, k: int = PRIOR_WEIGHT) -> float:
+    """Views are roughly log-normal: blend in log space so a single viral post can't dominate."""
+    return math.exp(_blend(math.log1p(max(own, 0)), n, math.log1p(max(prior, 0)), k)) - 1
+
+
 def views_prior(s: Session, c: Campaign) -> dict[str, tuple[int, float]]:
-    """Replace priors with our own median views/approval rate once we have >=10 data points."""
-    rows = s.execute(select(Submission.views, Submission.status).where(
-        Submission.marketplace == c.marketplace, Submission.views.is_not(None))).all()
-    if len(rows) < 10:
-        return dict(SCENARIOS)
-    views = sorted(r[0] for r in rows)
-    decided = [r for r in rows if r[1] in ("approved", "rejected", "earning", "pending_payout", "paid")]
-    appr = (sum(r[1] != "rejected" for r in decided) / len(decided)) if decided else 0.6
-    q = lambda p: views[min(len(views) - 1, int(p * len(views)))]  # noqa: E731
-    return {"worst": (0, 0.0), "conservative": (q(0.25), appr * 0.8), "expected": (q(0.5), appr),
-            "high": (q(0.9), min(1.0, appr * 1.1))}
+    """Scenario assumptions learned hierarchically: this campaign -> this marketplace -> global priors.
+    Each level is shrunk toward the one above, so one viral post can't swing the forecast."""
+    levels = [_evidence(s, Submission.marketplace == c.marketplace),
+              _evidence(s, Submission.campaign_id == c.id) if c.id else {"n_views": 0, "n_decided": 0}]
+    out = {}
+    for name, (views, appr) in SCENARIOS.items():
+        if name == "worst":
+            out[name] = (0, 0.0)
+            continue
+        p = {"conservative": 0.25, "expected": 0.5, "high": 0.9}[name]
+        v, a = float(views), float(appr)
+        for ev in levels:                       # marketplace first, then campaign on top
+            if ev.get("n_views"):
+                v = _blend_log(_quantile(ev["views"], p), ev["n_views"], v)
+            if ev.get("n_decided") and ev.get("approval") is not None:
+                scale = {"conservative": 0.8, "expected": 1.0, "high": 1.1}[name]
+                a = _blend(min(1.0, ev["approval"] * scale), ev["n_decided"], a)
+        out[name] = (int(round(v)), round(min(1.0, a), 3))
+    return out
+
+
+def realized_per_post(s: Session, c: Campaign) -> tuple[float, int]:
+    """Money actually approved or paid per published post on this campaign (and the number of posts)."""
+    rows = s.execute(select(Submission.earnings_approved_usd, Submission.earnings_paid_usd).where(
+        Submission.campaign_id == c.id, Submission.published_at.is_not(None))).all()
+    if not rows:
+        return 0.0, 0
+    return sum(max(a or 0, p or 0) for a, p in rows) / len(rows), len(rows)
 
 
 def clip_gross(c: Campaign, views: int) -> float:
@@ -335,6 +381,9 @@ def score_campaign(s: Session, c: Campaign, accounts: list[SocialAccount]) -> tu
     # 2. expected value per clip from the profitability model (20): $5+/clip expected net = full
     prof = c.profitability or {}
     exp_net = (prof.get("expected") or {}).get("net_usd", 0) / max(1, prof.get("clips", 1))
+    realized, n_posts = realized_per_post(s, c)
+    if n_posts >= 5:   # proven on our own accounts: blend realized money per post into the value signal
+        exp_net = _blend(realized, n_posts, exp_net, k=5)
     b["expected_value"] = 20 * min(1.0, max(0.0, exp_net) / 5)
     # 3. remaining budget (10), log scale; $10k+ = full
     avail = c.budget_available_usd
