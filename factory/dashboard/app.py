@@ -47,11 +47,16 @@ SECTIONS = [("start", "🚀 Start"), ("setup", "⚙ Konfiguracja"), ("data", "�
             ("logs", "Logs"), ("settings", "Settings")]
 
 
+LOOPBACK = ("127.0.0.1", "::1", "testclient")
+
+
 def auth(request: Request) -> None:
+    """On the owner's own PC (loopback) no token is needed. From anywhere else DASHBOARD_TOKEN is required.
+    (Cross-site POSTs are blocked by same_origin_posts; other sites cannot read these pages.)"""
+    if request.client and request.client.host in LOOPBACK and not request.headers.get("x-forwarded-for"):
+        return
     tok = settings.dashboard_token
-    if not tok:
-        if request.client and request.client.host in ("127.0.0.1", "::1", "testclient"):
-            return
+    if not tok or tok.lower().startswith("change-me"):
         raise HTTPException(403, "Set DASHBOARD_TOKEN to access the dashboard remotely")
     given = request.cookies.get("ftoken") or request.query_params.get("token") or ""
     if not hmac.compare_digest(given, tok):

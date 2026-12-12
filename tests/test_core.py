@@ -1062,3 +1062,17 @@ def test_crayo_paused_after_credit_error(s, monkeypatch):
     pipeline.produce(s, c.id, src.id, 2)
     ok, why = crayo_allowed(s, 2, c)
     assert not ok and "paused" in why
+
+
+def test_dashboard_auth_local_vs_remote(monkeypatch):
+    from fastapi.testclient import TestClient
+    from factory.dashboard.app import app
+    monkeypatch.setenv("DASHBOARD_TOKEN", "change-me-long-random")       # placeholder from an old template
+    assert TestClient(app).get("/s/start").status_code == 200            # own PC: no token needed
+    remote = TestClient(app, client=("203.0.113.5", 5000))
+    assert remote.get("/s/start").status_code == 403                     # placeholder is not a real token
+    monkeypatch.setenv("DASHBOARD_TOKEN", "s3cret-real-token-value")
+    assert remote.get("/s/start").status_code == 401
+    assert remote.get("/s/start?token=s3cret-real-token-value").status_code == 200
+    proxied = TestClient(app, headers={"x-forwarded-for": "203.0.113.9"})
+    assert proxied.get("/s/start").status_code == 401                    # behind a reverse proxy -> token
