@@ -1076,3 +1076,22 @@ def test_dashboard_auth_local_vs_remote(monkeypatch):
     assert remote.get("/s/start?token=s3cret-real-token-value").status_code == 200
     proxied = TestClient(app, headers={"x-forwarded-for": "203.0.113.9"})
     assert proxied.get("/s/start").status_code == 401                    # behind a reverse proxy -> token
+
+
+def test_ffmpeg_found_outside_path(monkeypatch, tmp_path):
+    import os
+    from factory.config import ensure_ffmpeg_on_path
+    exe = tmp_path / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+    exe.write_text("#!/bin/sh\n"); exe.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing-here"))
+    monkeypatch.setenv("FFMPEG_DIR", str(tmp_path))
+    assert ensure_ffmpeg_on_path() == str(exe)
+    assert os.environ["PATH"].startswith(str(tmp_path))
+
+
+def test_integration_status_written_to_data(s):
+    from factory.config import settings
+    from factory.integrations import seed, write_status_md
+    seed(s)
+    write_status_md(s)
+    assert (settings.data_dir / "INTEGRATION_STATUS.md").exists()

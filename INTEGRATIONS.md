@@ -1,7 +1,7 @@
 # INTEGRATIONS — platform audit
 
 Audited 2026-11-20 from each platform's **own** published material (llms.txt, OpenAPI specs, help centres, robots.txt).
-Nothing below is inferred from marketing blogs. Live status per connection: see `INTEGRATION_STATUS.md` (generated).
+Nothing below is inferred from marketing blogs. Live status per connection: see `data/INTEGRATION_STATUS.md` (generated) or the dashboard's Integration Setup page.
 
 Legend: **auto** verified live · **auto_untested** built from official docs, needs credentials · **manual** human task via Telegram.
 

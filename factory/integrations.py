@@ -161,5 +161,7 @@ def write_status_md(s: Session) -> str:
     lines += ["", "Operation legend: `auto` verified live · `auto_untested` implemented from official docs, awaiting "
               "credentials · `manual` human task (Telegram) · `unsupported` not offered by the platform."]
     text = "\n".join(lines) + "\n"
-    (ROOT / "INTEGRATION_STATUS.md").write_text(text)
+    out = settings.data_dir / "INTEGRATION_STATUS.md"     # generated -> data/, never tracked by git
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
     return text

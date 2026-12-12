@@ -29,6 +29,35 @@ def _load_dotenv(path: Path) -> None:
 _load_dotenv(ENV_FILE)
 
 
+def ensure_ffmpeg_on_path() -> str | None:
+    """Find ffmpeg even when this process started before winget updated PATH (e.g. the autostart task right after
+    install). Checks FFMPEG_DIR, PATH, then the usual Windows install locations; prepends the folder to PATH."""
+    import glob
+    import shutil
+    exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    candidates = []
+    if os.environ.get("FFMPEG_DIR"):
+        candidates.append(Path(os.environ["FFMPEG_DIR"]) / exe)
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA", "")
+        candidates += [Path(local) / "Microsoft" / "WinGet" / "Links" / exe]
+        candidates += [Path(p) for p in glob.glob(os.path.join(local, "Microsoft", "WinGet", "Packages", "Gyan.FFmpeg*",
+                                                               "*", "bin", exe))]
+        candidates += [Path(r"C:\ProgramData\chocolatey\bin") / exe, Path(r"C:\ffmpeg\bin") / exe,
+                       Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "ffmpeg" / "bin" / exe]
+    for c in candidates:
+        if c.exists():
+            os.environ["PATH"] = str(c.parent) + os.pathsep + os.environ.get("PATH", "")
+            return str(c)
+    return None
+
+
+ensure_ffmpeg_on_path()
+
+
 def _f(name: str, default: float) -> float:
     try:
         return float(os.environ.get(name, "") or default)

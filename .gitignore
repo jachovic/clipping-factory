@@ -8,3 +8,4 @@ __pycache__/
 data/
 .pytest_cache/
 scripts_e2e_test.py
+INTEGRATION_STATUS.md

@@ -28,7 +28,7 @@ worker ever becomes the bottleneck, run more `worker` containers; the claim logi
 | `ops.py` | audit log with secret redaction, run state (running/paused/stopped), job queue, spend guard, approvals |
 | `marketplaces/` | one adapter per marketplace with an explicit capability map |
 | `campaigns.py` | ingest, change detection, language detection, scoring (0-100), profitability (4 scenarios), allocation |
-| `integrations.py` | Integration Setup Manager: registry, live tests, `INTEGRATION_STATUS.md` |
+| `integrations.py` | Integration Setup Manager: registry, live tests, `data/INTEGRATION_STATUS.md` |
 | `crayo.py` | Crayo API client (from the OpenAPI spec) + cost estimate |
 | `production.py` | local engine: ingest, transcription, moment detection, render, fingerprint |
 | `qc.py` | automated quality control + caption builder |

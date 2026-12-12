@@ -3,6 +3,7 @@ cd /d "%~dp0\.."
 echo === Aktualizacja Clipping Factory ===
 if exist .git (
   echo Pobieram najnowsza wersje z GitHuba...
+  git checkout -- INTEGRATION_STATUS.md 2>nul
   git pull --ff-only || (echo Nie udalo sie pobrac aktualizacji - sprawdz internet / logowanie do GitHuba. & pause & exit /b 1)
 ) else (
   echo 1. Na GitHubie: Code - Download ZIP, rozpakuj i SKOPIUJ zawartosc do tego folderu ^(zastap pliki^).
