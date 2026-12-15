@@ -201,3 +201,30 @@ def test_connected_accounts_sync_weekly_numbers(s, monkeypatch):
     m = s.query(AccountMetric).filter_by(account_id=ig.id).one()
     assert m.followers == 1234 and m.source == "platform_api" and ig.followers == 1234
     assert ig.metrics_updated_at is not None          # drops out of the owner's weekly copy list
+
+
+def test_auto_posts_are_not_owner_tasks_until_handed_over(s, monkeypatch):
+    """No duplicate posts: while an account auto-publishes, its posts are hidden from the owner's to-do and
+    /zadania; once the API fails and the clip is handed over, it shows up."""
+    from factory import pipeline
+    from factory.autopublish import key_for
+    from factory.pipeline import owner_publish_queue, plan_submissions, publish
+    from factory.publishing import PublishResult
+    from factory.telegram_bot import c_tasks
+    from tests.test_core import _published_setup
+    c, clip = _published_setup(s)
+    c.platforms, c.status = ["instagram"], "active"
+    sub = plan_submissions(s, clip)[0]
+    a = s.get(SocialAccount, sub.account_id)
+    a.publish_method = "api"
+    monkeypatch.setenv(key_for("IG_TOKEN", a), "igt")
+    s.flush()
+    assert sub not in owner_publish_queue(s) and f"PUBLIKUJ #{sub.id}" not in c_tasks(s, [])
+
+    class Failing:
+        def publish(self, *args):
+            return PublishResult(ok=False, error="rate limited")
+    monkeypatch.setattr(pipeline, "get_publisher", lambda acc: Failing())
+    monkeypatch.setattr("factory.notify.telegram_send_video", lambda *a, **k: False)
+    publish(s, sub.id)
+    assert sub in owner_publish_queue(s) and f"PUBLIKUJ #{sub.id}" in c_tasks(s, [])

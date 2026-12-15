@@ -186,6 +186,27 @@ def plan_submissions(s: Session, clip: Clip) -> list[Submission]:
 
 
 # ================================================================ publishing
+HANDED_TO_OWNER = "handed_to_owner"
+
+
+def owner_publishes(sub: Submission, acc: SocialAccount | None) -> bool:
+    """Is this post the owner's job? Posts on accounts that auto-publish are NOT shown as owner tasks (that would
+    invite a duplicate post) — unless automatic publishing failed and the clip was handed over."""
+    if sub.status != "ready_to_publish":
+        return False
+    if sub.publish_confirmation == HANDED_TO_OWNER or acc is None:
+        return True
+    from .autopublish import auto_capable
+    return not (acc.publish_method == "api" and auto_capable(acc))
+
+
+def owner_publish_queue(s: Session) -> list[Submission]:
+    subs = list(s.scalars(select(Submission).where(Submission.status == "ready_to_publish")))
+    accs = {a.id: a for a in s.scalars(select(SocialAccount).where(
+        SocialAccount.id.in_({x.account_id for x in subs})))} if subs else {}
+    return [x for x in subs if owner_publishes(x, accs.get(x.account_id))]
+
+
 def publish(s: Session, submission_id: int) -> dict[str, Any]:
     sub = s.get(Submission, submission_id)
     if sub.status not in ("ready_to_publish",):
@@ -219,6 +240,7 @@ def publish(s: Session, submission_id: int) -> dict[str, Any]:
                                     f"{res.error[:200]} — klip przychodzi do ręcznej publikacji.")
         res.manual_task = "fallback to manual"
     if res.manual_task:
+        sub.publish_confirmation = HANDED_TO_OWNER
         text = (f"PUBLISH #{sub.id} on {a.platform}/@{a.username or a.label} — '{c.name}'\n"
                 + (f"Title: {qc.youtube_title(clip)}\n" if a.platform == "youtube" else "")
                 + f"Caption (copy):\n{sub.caption}\n\nAfter posting reply: /posted {sub.id} <post-url>")

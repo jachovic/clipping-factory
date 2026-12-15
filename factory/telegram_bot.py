@@ -226,7 +226,8 @@ def c_state(state: str) -> Callable[[Session, list[str]], str]:
 def c_tasks(s: Session, a: list[str]) -> str:
     """The 5 most valuable things to do right now (owner time is the bottleneck)."""
     from .manager import publish_priority
-    pub = s.scalars(select(Submission).where(Submission.status == "ready_to_publish")).all()
+    from .pipeline import owner_publish_queue
+    pub = owner_publish_queue(s)
     from .accounts import split_by_capacity
     ranked = split_by_capacity(s, sorted(pub, key=lambda x: publish_priority(s, x), reverse=True))[0][:5]
     due = s.scalars(select(Submission).where(Submission.status == "awaiting_submission")

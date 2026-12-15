@@ -264,7 +264,8 @@ def page(request: Request, section: str = "start", _: None = Depends(auth)):
         with session() as s:
             from ..models import Approval, SocialAccount, Submission
             cnt = lambda q: s.scalar(select(func.count()).select_from(q.subquery())) or 0  # noqa: E731
-            to_publish = cnt(select(Submission.id).where(Submission.status == "ready_to_publish"))
+            from ..pipeline import owner_publish_queue
+            to_publish = len(owner_publish_queue(s))
             to_submit = cnt(select(Submission.id).where(Submission.status == "awaiting_submission"))
             to_create = cnt(select(SocialAccount.id).where(SocialAccount.status == "planned"))
             results = cnt(select(Submission.id).where(Submission.status.in_(["submitted", "under_review", "approved",

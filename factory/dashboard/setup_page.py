@@ -285,7 +285,8 @@ def render_todo(msg: str = "") -> str:
         accs = {a.id: a for a in s.scalars(select(SocialAccount))}
         camps = {c.id: c for c in s.scalars(select(Campaign))}
         from ..manager import publish_priority
-        pub = list(s.scalars(select(Submission).where(Submission.status == "ready_to_publish")))
+        from ..pipeline import owner_publish_queue
+        pub = owner_publish_queue(s)
         prio = {x.id: publish_priority(s, x) for x in pub}
         pub.sort(key=lambda x: prio[x.id], reverse=True)          # most valuable first
         from ..accounts import split_by_capacity
@@ -358,9 +359,10 @@ def todo_submitted(sid: int, _: None = Depends(_auth_dep())):
 def todo_count() -> int:
     from ..models import Approval, Submission
     from sqlalchemy import func
+    from ..pipeline import owner_publish_queue
     with session() as s:
-        return (s.scalar(select(func.count()).select_from(Submission).where(
-            Submission.status.in_(["ready_to_publish", "awaiting_submission"]))) or 0) + \
+        return len(owner_publish_queue(s)) + (s.scalar(select(func.count()).select_from(Submission).where(
+            Submission.status == "awaiting_submission")) or 0) + \
             (s.scalar(select(func.count()).select_from(Approval).where(Approval.status == "pending")) or 0)
 
 
