@@ -168,6 +168,33 @@ def c_posted(s: Session, a: list[str]) -> str:
     return f"#{sub.id} marked published; submission step queued."
 
 
+class Reply(str):
+    """Bot reply text that may carry Telegram buttons."""
+    markup: dict | None = None
+
+
+def _reply(text: str, markup: dict | None) -> Reply:
+    r = Reply(text)
+    r.markup = markup
+    return r
+
+
+def handle_callback(data: str, sender_id: str) -> str:
+    """Button taps. Only the owner's taps count."""
+    if not settings.telegram_owner_id or str(sender_id) != str(settings.telegram_owner_id):
+        return "⛔"
+    if data.startswith("sub:") and data[4:].isdigit():
+        with session() as s:
+            sub = s.get(Submission, int(data[4:]))
+            if sub is None:
+                return "Nie ma takiego klipu"
+            if sub.status != "awaiting_submission":
+                return f"#{sub.id}: już {sub.status}"
+            pipeline.mark_submitted(s, sub, "confirmed by owner via Telegram button")
+            return f"✅ #{sub.id} zgłoszone — fabryka śledzi wyświetlenia"
+    return "?"
+
+
 def c_link(s: Session, text: str) -> str:
     """The owner just pastes/shares the post link — no numbers, no commands."""
     match, cands, url = pipeline.match_posted_link(s, text)
@@ -179,7 +206,9 @@ def c_link(s: Session, text: str) -> str:
         except ValueError:
             return "Ten link jest już zapisany ✅"
         c = s.get(Campaign, match.campaign_id)
-        return f"✅ Zapisane jako #{match.id} ({c.name[:40]}). Teraz zgłoś link w kampanii: {c.url}"
+        from .notify import submitted_button
+        return _reply(f"✅ Zapisane jako #{match.id} ({c.name[:40]}).\nTeraz zgłoś link w kampanii: {c.url}\n"
+                      "Potem kliknij przycisk poniżej.", submitted_button(match.id))
     if not cands:
         return "Nie mam żadnego klipu czekającego na tej platformie. Jeśli to pomyłka: /posted <nr> <link>"
     opts = "\n".join(f"/posted {x.id} {url}" for x in cands[:6])
@@ -362,11 +391,22 @@ def run_bot() -> None:
                 r = cl.get(f"{base}/getUpdates", params={"timeout": 60, "offset": offset})
                 for upd in r.json().get("result", []):
                     offset = upd["update_id"] + 1
+                    cb = upd.get("callback_query")
+                    if cb:
+                        answer = handle_callback(cb.get("data", ""), str((cb.get("from") or {}).get("id", "")))
+                        cl.post(f"{base}/answerCallbackQuery", json={"callback_query_id": cb["id"], "text": answer[:190]})
+                        if (cb.get("message") or {}).get("chat") and answer.startswith("✅"):
+                            cl.post(f"{base}/sendMessage", json={"chat_id": cb["message"]["chat"]["id"], "text": answer})
+                        continue
                     msg = upd.get("message") or {}
                     reply = handle_text(msg.get("text", ""), str((msg.get("from") or {}).get("id", "")))
                     if reply:
-                        for i in range(0, len(reply), 3900):
-                            cl.post(f"{base}/sendMessage", json={"chat_id": msg["chat"]["id"], "text": reply[i:i + 3900],
-                                                                 "disable_web_page_preview": True})
+                        markup = getattr(reply, "markup", None)
+                        chunks = [reply[i:i + 3900] for i in range(0, len(reply), 3900)]
+                        for n, chunk in enumerate(chunks):
+                            body = {"chat_id": msg["chat"]["id"], "text": chunk, "disable_web_page_preview": True}
+                            if markup and n == len(chunks) - 1:
+                                body["reply_markup"] = markup
+                            cl.post(f"{base}/sendMessage", json=body)
             except httpx.HTTPError:
                 time.sleep(5)

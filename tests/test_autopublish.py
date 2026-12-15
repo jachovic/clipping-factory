@@ -409,3 +409,22 @@ def test_setup_page_shows_pairing_code(s, monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
     monkeypatch.delenv("TELEGRAM_OWNER_ID", raising=False)
     assert "wyślij mu ten kod" in TestClient(app).get("/s/setup").text
+
+
+def test_submitted_button(s, monkeypatch):
+    from factory.pipeline import mark_published, plan_submissions
+    from factory.telegram_bot import c_link, handle_callback
+    from tests.test_core import _published_setup
+    monkeypatch.setenv("TELEGRAM_OWNER_ID", "42")
+    c, clip = _published_setup(s)
+    c.platforms = ["tiktok"]
+    sub = plan_submissions(s, clip)[0]
+    s.flush()
+    r = c_link(s, "https://www.tiktok.com/@x/video/123")
+    assert r.markup["inline_keyboard"][0][0]["callback_data"] == f"sub:{sub.id}"
+    s.commit()
+    assert handle_callback(f"sub:{sub.id}", "7") == "⛔"               # strangers cannot press it
+    assert handle_callback(f"sub:{sub.id}", "42").startswith("✅")
+    s.expire_all()
+    assert s.get(type(sub), sub.id).status == "submitted"
+    assert "już" in handle_callback(f"sub:{sub.id}", "42")

@@ -16,7 +16,7 @@ from .config import secret_present, settings
 from .marketplaces import ADAPTERS, get_adapter
 from .models import (Assignment, Campaign, Clip, ComplianceRule, MetricSnapshot, SocialAccount, SourceAsset,
                      Submission, now)
-from .notify import notify
+from .notify import notify, submitted_button
 from .ops import (RetryLater, audit, check_spend, enqueue, get_flag, is_approved, record_cost, set_flag,
                   request_approval)
 from .publishing import get_publisher
@@ -434,7 +434,8 @@ def submit(s: Session, submission_id: int) -> dict[str, Any]:
                                      f"Account: {a.platform}/{a.username or a.label}\nVideo: {sub.published_url}\n"
                                      f"Submit at: {c.url}\nDeadline: {deadline}\n"
                                      f"{res.error and 'Auto-submit error: ' + res.error[:150]}\n"
-                                     f"Then reply: /submitted {sub.id}")
+                                     f"Po zgłoszeniu kliknij przycisk poniżej (albo /submitted {sub.id})",
+           markup=submitted_button(sub.id))
     return {"manual": True, "error": res.error}
 
 
@@ -458,7 +459,8 @@ def check_deadlines(s: Session) -> int:
             if get_flag(s, key) != stage:
                 set_flag(s, key, stage)
                 notify(s, "submission_deadline", f"{'⚠️ ' if stage == '1h' else ''}{left:.1f} h do terminu zgłoszenia "
-                                                 f"#{sub.id}: {sub.published_url} — po zgłoszeniu: /submitted {sub.id}")
+                                                 f"#{sub.id}: {sub.published_url} — po zgłoszeniu kliknij przycisk",
+                       markup=submitted_button(sub.id))
                 n += 1
     return n
 

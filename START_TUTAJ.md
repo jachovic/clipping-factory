@@ -76,7 +76,7 @@ Po 10–20 minutach klipy są gotowe.
    - Wrzuć go z **dokładnie tym opisem**.
    - Wklej sam link do posta w czacie z botem. Fabryka sama rozpozna, który to klip. Na podłączonych kontach nie trzeba nawet tego: fabryka znajdzie post po opisie w ciągu ~30 min.
 2. **Zgłaszaj od razu.**
-   - Wklej link posta w kampanii → **Zgłoszone**.
+   - Wklej link posta w kampanii, potem w Telegramie kliknij przycisk **✅ Zgłoszone w kampanii**.
    - Clipster: termin 24 h, a liczą się tylko wyświetlenia po zgłoszeniu.
    - Fabryka przypomni, zanim termin minie.
 3. **Nowe kampanie:** gdy bot napisze o nowej wybranej kampanii, zrób z nią Etap 4.
