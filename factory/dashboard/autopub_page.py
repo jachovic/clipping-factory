@@ -103,7 +103,8 @@ def render_autopub(msg: str = "", request: Request | None = None) -> str:
     return f"""
 {f"<div class=html>{_esc(msg)}</div>" if msg else ""}
 <div class=html><b>Auto-publikacja</b> — po podłączeniu konta fabryka sama wrzuca klip o zaplanowanej godzinie (z gotowym
-opisem), pobiera link i zgłasza go dalej. Tylko oficjalne API (boty w przeglądarce łamią regulaminy i kończą się banem
+opisem) i zapisuje link do posta — Ty tylko wklejasz ten link w kampanii. Dla podłączonych kont wyświetlenia
+i obserwujący są też odczytywane za darmo z API (bez kredytów Crayo i bez cotygodniowego przepisywania). Tylko oficjalne API (boty w przeglądarce łamią regulaminy i kończą się banem
 sieci kont). Gdy publikacja przez API się nie uda, klip przychodzi do Ciebie jak dotąd — nic nie przepada.</div>
 <section><h2>1. Twoje konta</h2><table>
 <tr><th>Konto</th><th>Platforma</th><th>API</th><th>Tryb</th><th>Akcje</th></tr>{''.join(rows) or "<tr><td colspan=5 class=note>Najpierw wpisz konta (Wpisz dane).</td></tr>"}</table></section>

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import secrets as pysecrets
 import time
 from pathlib import Path
@@ -168,7 +169,7 @@ def _pkce() -> tuple[str, str]:
 def tiktok_auth_url(redirect_uri: str, state: str) -> tuple[str, str]:
     verifier, challenge = _pkce()
     url = TT_AUTH + "?" + urlencode({
-        "client_key": secret("TIKTOK_CLIENT_KEY") or "", "scope": "user.info.basic,video.publish",
+        "client_key": secret("TIKTOK_CLIENT_KEY") or "", "scope": "user.info.basic,user.info.stats,video.publish,video.list",
         "response_type": "code", "redirect_uri": redirect_uri, "state": state,
         "code_challenge": challenge, "code_challenge_method": "S256"})
     return url, verifier
@@ -241,6 +242,132 @@ class TikTokPublisher:
         return PublishResult(ok=False, error="TikTok publish timed out")
 
 
+# =================================================================== free view statistics
+_YT_ID = re.compile(r"(?:shorts/|watch\?v=|youtu\.be/)([A-Za-z0-9_-]{11})")
+_TT_ID = re.compile(r"/video/(\d+)")
+
+
+class PlatformStats:
+    """Public counters for posts on connected accounts, read through the same official APIs (no tracker credits).
+    Returns the Crayo-compatible shape {view_count, like_count, comment_count, share_count, save_count} or None
+    when the platform cannot answer (not connected, missing scope, post not found) — the caller then falls back."""
+
+    def __init__(self, client: httpx.Client | None = None):
+        self.http = client or httpx.Client(timeout=30)
+        self._tokens: dict[int, str | None] = {}
+        self._ig_index: dict[int, dict[str, str]] = {}
+
+    def _token(self, account: SocialAccount) -> str | None:
+        if account.id not in self._tokens:
+            try:
+                if account.platform == "instagram":
+                    tok = secret(key_for("IG_TOKEN", account))
+                elif account.platform == "youtube":
+                    r = self.http.post(GOOGLE_TOKEN, data={
+                        "grant_type": "refresh_token", "client_id": secret("GOOGLE_CLIENT_ID"),
+                        "client_secret": secret("GOOGLE_CLIENT_SECRET"),
+                        "refresh_token": secret(key_for("YOUTUBE_REFRESH_TOKEN", account))})
+                    tok = r.json().get("access_token") if r.status_code == 200 else None
+                elif account.platform == "tiktok":
+                    tok = TikTokPublisher(client=self.http)._access_token(account)
+                else:
+                    tok = None
+            except Exception:  # noqa: BLE001 - stats are best effort; the tracker fallback still exists
+                tok = None
+            self._tokens[account.id] = tok
+        return self._tokens[account.id]
+
+    def stats(self, account: SocialAccount, url: str, confirmation: str = "") -> dict | None:
+        if account.platform not in SUPPORTED or not connected(account):
+            return None
+        tok = self._token(account)
+        if not tok:
+            return None
+        try:
+            return getattr(self, f"_{account.platform}")(account, tok, url, confirmation)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+
+    def followers(self, account: SocialAccount) -> int | None:
+        """Follower / subscriber count of a connected account (None when the platform does not answer)."""
+        if account.platform not in SUPPORTED or not connected(account):
+            return None
+        tok = self._token(account)
+        if not tok:
+            return None
+        try:
+            if account.platform == "instagram":
+                r = self.http.get(f"{IG_API}/me", params={"fields": "followers_count", "access_token": tok})
+                return int(r.json()["followers_count"]) if r.status_code == 200 else None
+            if account.platform == "youtube":
+                r = self.http.get("https://www.googleapis.com/youtube/v3/channels",
+                                  params={"part": "statistics", "mine": "true"},
+                                  headers={"Authorization": f"Bearer {tok}"})
+                items = r.json().get("items") if r.status_code == 200 else None
+                return int(items[0]["statistics"]["subscriberCount"]) if items else None
+            r = self.http.get(f"{TT_API}/user/info/", params={"fields": "follower_count"},
+                              headers={"Authorization": f"Bearer {tok}"})
+            user = (r.json().get("data") or {}).get("user") if r.status_code == 200 else None
+            return int(user["follower_count"]) if user and user.get("follower_count") is not None else None
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+
+    def _youtube(self, account, tok, url, confirmation):
+        m = _YT_ID.search(url or "")
+        vid = m.group(1) if m else confirmation
+        if not vid:
+            return None
+        r = self.http.get("https://www.googleapis.com/youtube/v3/videos", params={"part": "statistics", "id": vid},
+                          headers={"Authorization": f"Bearer {tok}"})
+        items = r.json().get("items") if r.status_code == 200 else None
+        if not items:
+            return None
+        st = items[0]["statistics"]
+        num = lambda k: int(st[k]) if st.get(k) is not None else None  # noqa: E731
+        return {"view_count": num("viewCount"), "like_count": num("likeCount"), "comment_count": num("commentCount")}
+
+    def _ig_media_id(self, account, tok, url, confirmation):
+        if confirmation and confirmation.isdigit():
+            return confirmation
+        # manually posted reel on a connected account: match its permalink against the account's recent media
+        if account.id not in self._ig_index:
+            r = self.http.get(f"{IG_API}/me/media", params={"fields": "id,permalink", "limit": 100, "access_token": tok})
+            self._ig_index[account.id] = ({_norm(m.get("permalink", "")): m["id"] for m in r.json().get("data", [])}
+                                          if r.status_code == 200 else {})
+        return self._ig_index[account.id].get(_norm(url))
+
+    def _instagram(self, account, tok, url, confirmation):
+        mid = self._ig_media_id(account, tok, url, confirmation)
+        if not mid:
+            return None
+        r = self.http.get(f"{IG_API}/{mid}/insights", params={"metric": "views,likes,comments,shares,saved",
+                                                               "access_token": tok})
+        if r.status_code != 200:
+            return None
+        vals = {d["name"]: (d.get("values") or [{}])[0].get("value") for d in r.json().get("data", [])}
+        return {"view_count": vals.get("views"), "like_count": vals.get("likes"), "comment_count": vals.get("comments"),
+                "share_count": vals.get("shares"), "save_count": vals.get("saved")}
+
+    def _tiktok(self, account, tok, url, confirmation):
+        m = _TT_ID.search(url or "")
+        if not m:
+            return None
+        r = self.http.post(f"{TT_API}/video/query/",
+                           params={"fields": "id,view_count,like_count,comment_count,share_count"},
+                           headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+                           json={"filters": {"video_ids": [m.group(1)]}})
+        vids = (r.json().get("data") or {}).get("videos") if r.status_code == 200 else None
+        if not vids:
+            return None   # e.g. connected before the video.list scope existed: reconnect to enable
+        v = vids[0]
+        return {k: v.get(k) for k in ("view_count", "like_count", "comment_count", "share_count")}
+
+
+def _norm(u: str) -> str:
+    return (u or "").split("?")[0].rstrip("/").lower().replace("://instagram.com", "://www.instagram.com").replace(
+        "/reels/", "/reel/")
+
+
 def auto_capable(account: SocialAccount) -> bool:
     return account.platform in SUPPORTED and connected(account)
 
@@ -251,4 +378,4 @@ def oauth_state() -> str:
 
 __all__ = ["InstagramPublisher", "TikTokPublisher", "connected", "auto_capable", "save_instagram_token",
            "refresh_instagram_tokens", "google_auth_url", "google_exchange_code", "tiktok_auth_url",
-           "tiktok_exchange_code", "oauth_state", "key_for"]
+           "tiktok_exchange_code", "oauth_state", "key_for", "PlatformStats"]

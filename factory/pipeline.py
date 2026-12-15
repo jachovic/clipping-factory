@@ -328,38 +328,56 @@ def metrics_due(s: Session, sub: Submission) -> bool:
     return last is None or (now() - last).total_seconds() / 3600 >= every_h - 0.5
 
 
-def refresh_metrics(s: Session) -> int:
-    """Public view counts via Crayo View Tracker (1 tracker credit per lookup). Public views are NOT
-    eligible views; only marketplace-reported figures go into eligible_views/approved earnings."""
-    if not secret_present("CRAYO_API_KEY"):
-        return 0
-    from .crayo import CrayoClient
-    cr, n = CrayoClient(), 0
+def refresh_metrics(s: Session, platform_stats=None) -> int:
+    """Public view counts. Posts on accounts connected for auto-publishing are read for free through the platform's
+    own API; the rest through Crayo View Tracker (1 tracker credit per lookup). Public views are NOT eligible views;
+    only marketplace-reported figures go into eligible_views/approved earnings."""
+    from .autopublish import PlatformStats, connected
+    has_crayo = secret_present("CRAYO_API_KEY")
+    ps = platform_stats or PlatformStats()
+    cr = crayo_ok = None
+    n = 0
     platform_map = {"x": "twitter"}
     from .crayo import usd_per_credit
+    accounts: dict[int, SocialAccount | None] = {}
     for sub in s.scalars(select(Submission).where(Submission.published_url.is_not(None),
                                                   Submission.status.in_(["published", "awaiting_submission", "submitted",
                                                                          "under_review", "approved", "earning"]))):
         if not metrics_due(s, sub):
             continue
-        try:
-            check_spend(s, usd_per_credit("tracker"), "view tracker lookup")
-        except Exception:  # noqa: BLE001 - spend limit reached: stop refreshing for today
-            break
-        try:
-            post = cr.post_stats(platform_map.get(sub.platform, sub.platform), sub.published_url)
-        except Exception as e:  # noqa: BLE001
-            from .crayo import CrayoError
-            if isinstance(e, CrayoError) and e.status in (401, 402, 403):
-                # bad key / no credits: one alert and stop, instead of hundreds of failing paid lookups
-                notify(s, "system_error", f"Crayo odrzuca zapytania (HTTP {e.status}: {e.code}) — sprawdź klucz "
-                                          "i kredyty w Konfiguracji. Odświeżanie wyświetleń wstrzymane do następnego cyklu.")
-                audit(s, "analytics", "metrics_auth_failed", level="warning", status=e.status)
-                break
-            audit(s, "analytics", "metrics_failed", "submission", sub.id, level="warning", error=str(e)[:200])
-            continue
+        if sub.account_id not in accounts:
+            accounts[sub.account_id] = s.get(SocialAccount, sub.account_id)
+        acc = accounts[sub.account_id]
+        post, source = None, "platform_api"
+        if acc is not None and connected(acc):
+            post = ps.stats(acc, sub.published_url, sub.publish_confirmation or "")
+        if post is None:
+            if not has_crayo or crayo_ok is False:
+                continue
+            if cr is None:
+                from .crayo import CrayoClient
+                cr = CrayoClient()
+            source = "crayo_tracker"
+            try:
+                check_spend(s, usd_per_credit("tracker"), "view tracker lookup")
+            except Exception:  # noqa: BLE001 - spend limit reached: no more paid lookups today
+                crayo_ok = False
+                continue
+            try:
+                post = cr.post_stats(platform_map.get(sub.platform, sub.platform), sub.published_url)
+            except Exception as e:  # noqa: BLE001
+                from .crayo import CrayoError
+                if isinstance(e, CrayoError) and e.status in (401, 402, 403):
+                    # bad key / no credits: one alert and stop paid lookups, instead of hundreds of failures
+                    notify(s, "system_error", f"Crayo odrzuca zapytania (HTTP {e.status}: {e.code}) — sprawdź klucz "
+                                              "i kredyty w Konfiguracji. Odświeżanie wyświetleń wstrzymane do następnego cyklu.")
+                    audit(s, "analytics", "metrics_auth_failed", level="warning", status=e.status)
+                    crayo_ok = False
+                    continue
+                audit(s, "analytics", "metrics_failed", "submission", sub.id, level="warning", error=str(e)[:200])
+                continue
         views = post.get("view_count") or post.get("play_count")
-        s.add(MetricSnapshot(submission_id=sub.id, source="crayo_tracker", views=views,
+        s.add(MetricSnapshot(submission_id=sub.id, source=source, views=views,
                              likes=post.get("like_count"), comments=post.get("comment_count"),
                              shares=post.get("share_count"), saves=post.get("save_count")))
         if views is not None:

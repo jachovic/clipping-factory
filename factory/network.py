@@ -120,8 +120,9 @@ def ensure_planned_pipeline(s: Session, target: int = PLANNED_PIPELINE) -> list[
     return created
 
 
-def record_metrics(s: Session, a: SocialAccount, followers: int | None, views_7d: int | None) -> None:
-    s.add(AccountMetric(account_id=a.id, followers=followers, views_7d=views_7d))
+def record_metrics(s: Session, a: SocialAccount, followers: int | None, views_7d: int | None,
+                   source: str = "manual") -> None:
+    s.add(AccountMetric(account_id=a.id, followers=followers, views_7d=views_7d, source=source))
     if followers is not None:
         a.followers = followers
     if views_7d is not None:
@@ -140,3 +141,24 @@ def weekly_network_review(s: Session) -> dict[str, Any]:
                "; ".join(f"{r['label']}: {', '.join(r['flags'][:2])}" for r in weak[:6]))
     audit(s, "network", "weekly_review", weak=len(weak), total=len(rows))
     return {"weak": [r["label"] for r in weak]}
+
+
+def sync_connected_accounts(s: Session, platform_stats=None) -> list[str]:
+    """Weekly account numbers for accounts connected through official APIs, so the owner only copies numbers by
+    hand for the rest. views_7d = current public views of the posts published in the last 7 days (as last read)."""
+    from .autopublish import PlatformStats, connected
+    ps = platform_stats or PlatformStats()
+    done = []
+    for a in s.scalars(select(SocialAccount).where(SocialAccount.status.notin_(["planned", "banned"]))):
+        if not connected(a):
+            continue
+        followers = ps.followers(a)
+        recent = list(s.scalars(select(Submission).where(Submission.account_id == a.id,
+                                                         Submission.published_at >= now() - dt.timedelta(days=7))))
+        views = [x.views for x in recent if x.views is not None]
+        views_7d = sum(views) if views else (0 if not recent else None)
+        if followers is None and views_7d is None:
+            continue
+        record_metrics(s, a, followers, views_7d, source="platform_api")
+        done.append(a.label)
+    return done

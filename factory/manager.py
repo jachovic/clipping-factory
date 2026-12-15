@@ -521,4 +521,14 @@ def h_token_refresh(s: Session, job: Job) -> dict:
 
 
 HANDLERS["token_refresh"] = h_token_refresh
+
+
+def h_account_sync(s: Session, job: Job) -> dict:
+    """Followers and 7-day views for API-connected accounts (replaces the weekly hand copy for those)."""
+    from .network import sync_connected_accounts
+    return {"synced": sync_connected_accounts(s)}
+
+
+HANDLERS["account_sync"] = h_account_sync
+SCHEDULE["account_sync"] = 1440
 SCHEDULE["token_refresh"] = 1440

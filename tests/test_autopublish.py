@@ -116,3 +116,88 @@ def test_tiktok_private_post_is_not_reported_as_published(s, tmp_path, monkeypat
     clip = tmp_path / "t.mp4"; clip.write_bytes(b"\x00" * 500)
     res = TikTokPublisher(client=httpx.Client(transport=httpx.MockTransport(handler)), poll_s=0).publish(clip, "x", a)
     assert not res.ok and "prywatnie" in res.error
+
+
+def test_free_platform_stats_replace_paid_tracker(s, monkeypatch):
+    """Connected accounts: views come from the platform API (no tracker credit); others still use Crayo."""
+    from factory import crayo, pipeline
+    from factory.autopublish import PlatformStats, key_for
+    from factory.models import MetricSnapshot
+    from factory.pipeline import mark_published, plan_submissions
+    from tests.test_core import _published_setup
+    monkeypatch.setenv("CRAYO_API_KEY", "crayo_sk_x")
+    tracker = []
+
+    class FakeCrayo:
+        def post_stats(self, platform, url):
+            tracker.append(url)
+            return {"view_count": 7}
+    monkeypatch.setattr(crayo, "CrayoClient", FakeCrayo)
+    c, clip = _published_setup(s)
+    c.platforms = ["tiktok", "youtube", "instagram"]
+    subs = {x.platform: x for x in plan_submissions(s, clip)}
+    assert {"youtube", "instagram"} <= set(subs)
+    yt, ig = s.get(SocialAccount, subs["youtube"].account_id), s.get(SocialAccount, subs["instagram"].account_id)
+    monkeypatch.setenv(key_for("YOUTUBE_REFRESH_TOKEN", yt), "rt")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid"); monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "cs")
+    monkeypatch.setenv(key_for("IG_TOKEN", ig), "igt")
+    for p, x in subs.items():
+        url = {"youtube": "https://www.youtube.com/shorts/AbCdEfGhIjK",
+               "instagram": "https://instagram.com/reels/XYZ/?igsh=1"}.get(p, f"https://www.tiktok.com/@a/video/{len(p)}1")
+        mark_published(s, x, url)     # instagram posted by hand: no media id, matched by permalink
+    s.flush()
+
+    def handler(req):
+        if req.url.host == "oauth2.googleapis.com":
+            return httpx.Response(200, json={"access_token": "at"})
+        if req.url.path == "/youtube/v3/videos":
+            assert req.url.params["id"] == "AbCdEfGhIjK"
+            return httpx.Response(200, json={"items": [{"statistics": {"viewCount": "12345", "likeCount": "300"}}]})
+        if req.url.path.endswith("/me/media"):
+            return httpx.Response(200, json={"data": [{"id": "555", "permalink": "https://www.instagram.com/reel/XYZ/"}]})
+        if req.url.path.endswith("/555/insights"):
+            return httpx.Response(200, json={"data": [{"name": "views", "values": [{"value": 4321}]},
+                                                      {"name": "likes", "values": [{"value": 99}]}]})
+        return httpx.Response(404)
+    ps = PlatformStats(client=httpx.Client(transport=httpx.MockTransport(handler)))
+    n = pipeline.refresh_metrics(s, platform_stats=ps)
+    assert subs["youtube"].views == 12345 and subs["instagram"].views == 4321
+    assert not any("youtube" in u or "instagram" in u for u in tracker)      # no paid lookups for connected accounts
+    assert n == len(subs) and len(tracker) == len(subs) - 2
+    srcs = {m.source for m in s.query(MetricSnapshot).all()}
+    assert srcs == {"platform_api", "crayo_tracker"}
+
+
+def test_platform_stats_without_crayo_key(s, monkeypatch):
+    """Even with no Crayo key, connected accounts still get view counts."""
+    from factory import pipeline
+    from factory.autopublish import PlatformStats, key_for
+    from factory.pipeline import mark_published, plan_submissions
+    from tests.test_core import _published_setup
+    monkeypatch.delenv("CRAYO_API_KEY", raising=False)
+    c, clip = _published_setup(s)
+    c.platforms = ["instagram"]
+    sub = next(x for x in plan_submissions(s, clip) if x.platform == "instagram")
+    ig = s.get(SocialAccount, sub.account_id)
+    monkeypatch.setenv(key_for("IG_TOKEN", ig), "igt")
+    mark_published(s, sub, "https://www.instagram.com/reel/Q1/", "777")
+    s.flush()
+    ps = PlatformStats(client=httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"data": [{"name": "views", "values": [{"value": 50}]}]}))))
+    assert pipeline.refresh_metrics(s, platform_stats=ps) == 1 and sub.views == 50
+
+
+def test_connected_accounts_sync_weekly_numbers(s, monkeypatch):
+    from factory.autopublish import PlatformStats, key_for
+    from factory.network import sync_connected_accounts
+    from factory.models import AccountMetric
+    seed(s)
+    ig = s.query(SocialAccount).filter(SocialAccount.platform == "instagram").first()
+    ig.status = "active"
+    monkeypatch.setenv(key_for("IG_TOKEN", ig), "igt")
+    ps = PlatformStats(client=httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"followers_count": 1234}))))
+    assert sync_connected_accounts(s, platform_stats=ps) == [ig.label]
+    m = s.query(AccountMetric).filter_by(account_id=ig.id).one()
+    assert m.followers == 1234 and m.source == "platform_api" and ig.followers == 1234
+    assert ig.metrics_updated_at is not None          # drops out of the owner's weekly copy list

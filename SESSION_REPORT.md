@@ -93,3 +93,8 @@ Crayo API calls · Telegram live messages · Whop bounties · YouTube upload · 
 - Accounts with `publish_method=api` get `publish_auto` jobs (heavy lane). Any API failure falls back to the manual Telegram flow, so no clip is lost.
 - Tests: mocked Instagram and TikTok flows, OAuth state rejection and reuse, fallback to manual. 84 passed, 2 skipped.
 - Not verified live: needs your Meta, Google and TikTok developer apps.
+- Free statistics: posts on connected accounts are read from the platform APIs instead of paid Crayo tracker lookups:
+  - YouTube videos.list; Instagram media insights, with hand-posted reels matched by permalink; TikTok video.query.
+  - This also works with no Crayo key.
+- Daily `account_sync` job: followers and 7-day views for connected accounts, so those accounts drop off the weekly hand-copy list.
+- TikTok OAuth scopes extended (user.info.stats, video.list). Accounts connected earlier must reconnect to get TikTok stats.

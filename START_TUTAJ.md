@@ -107,6 +107,7 @@ Kroki (szczegółowe instrukcje są na stronie w panelu):
    - Wpisz klucze, kliknij **Połącz**, a potem złóż wniosek o audyt.
 
 Jeśli publikacja przez API się nie uda (wygasły token, limit), fabryka **nie gubi klipu**. Napisze na Telegramie i wyśle go do ręcznego wrzucenia.
+Bonus: dla podłączonych kont wyświetlenia postów i liczba obserwujących są odczytywane **za darmo** z API platformy (bez kredytów Crayo) i nie trzeba ich przepisywać co tydzień.
 Tokeny są zapisywane tylko w `.env` na Twoim komputerze. Nigdy w kodzie ani w logach.
 
 ## Raz w tygodniu (~10 min) → panel **📝 Wpisz dane**
