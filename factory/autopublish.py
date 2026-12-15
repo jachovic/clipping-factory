@@ -70,6 +70,13 @@ class InstagramPublisher:
         if me.status_code != 200:
             return PublishResult(ok=False, error=f"token rejected (HTTP {me.status_code}) — reconnect the account")
         ig_id = me.json().get("user_id") or me.json().get("id")
+        lim = self.http.get(f"{IG_API}/{ig_id}/content_publishing_limit",
+                            params={"fields": "quota_usage,config", "access_token": tok})
+        if lim.status_code == 200:      # Instagram: 50 API posts per account per rolling 24 h
+            d = (lim.json().get("data") or [{}])[0]
+            total = (d.get("config") or {}).get("quota_total")
+            if total and (d.get("quota_usage") or 0) >= total:
+                return PublishResult(ok=False, error=f"limit Instagram API ({total} postów/24 h na konto) wykorzystany")
         c = self.http.post(f"{IG_API}/{ig_id}/media", data={"media_type": "REELS", "upload_type": "resumable",
                                                              "caption": caption[:2200], "access_token": tok})
         if c.status_code != 200:

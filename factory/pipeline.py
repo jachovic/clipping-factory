@@ -217,12 +217,48 @@ def youtube_daily_uploads() -> int:
         return 6
 
 
+def youtube_quota_day_start() -> dt.datetime:
+    """Google resets YouTube API quota at midnight Pacific time (09:00 in Poland): count per Pacific day, not a
+    rolling 24 h window, so no slot is wasted."""
+    from zoneinfo import ZoneInfo
+    pt = ZoneInfo("America/Los_Angeles")
+    local = now().replace(tzinfo=dt.timezone.utc).astimezone(pt)
+    start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return start.astimezone(dt.timezone.utc).replace(tzinfo=None)
+
+
+def _api_uploaded():
+    return (Submission.publish_confirmation.not_in(["", HANDED_TO_OWNER]),
+            Submission.publish_confirmation.not_like("confirmed by owner%"))     # = uploaded through the API
+
+
 def youtube_quota_left(s: Session) -> int:
     used = s.scalar(select(func.count()).select_from(Submission).where(
-        Submission.platform == "youtube", Submission.published_at >= now() - dt.timedelta(hours=24),
-        Submission.publish_confirmation.not_in(["", HANDED_TO_OWNER]),
-        Submission.publish_confirmation.not_like("confirmed by owner%"))) or 0   # = uploaded through the API
+        Submission.platform == "youtube", Submission.published_at >= youtube_quota_day_start(), *_api_uploaded())) or 0
     return youtube_daily_uploads() - used
+
+
+def youtube_api_slot(s: Session, sub: Submission) -> bool:
+    """Scarce API uploads go to the most valuable posts due today; the rest are handed to the owner right away
+    (more time to post them by hand) instead of hitting the limit at the end of the day."""
+    left = youtube_quota_left(s)
+    if left <= 0:
+        return False
+    from .autopublish import auto_capable
+    from .manager import publish_priority
+    day_end = youtube_quota_day_start() + dt.timedelta(days=1)
+    pending = [x for x in s.scalars(select(Submission).where(
+        Submission.platform == "youtube", Submission.status == "ready_to_publish",
+        Submission.publish_confirmation != HANDED_TO_OWNER,
+        (Submission.scheduled_for.is_(None)) | (Submission.scheduled_for < day_end)))]
+    accs = {a.id: a for a in s.scalars(select(SocialAccount).where(
+        SocialAccount.id.in_({x.account_id for x in pending})))} if pending else {}
+    pending = [x for x in pending if x.id == sub.id or (accs.get(x.account_id) is not None and
+               accs[x.account_id].publish_method == "api" and auto_capable(accs[x.account_id]))]
+    if len(pending) <= left:
+        return True
+    ranked = sorted(pending, key=lambda x: (publish_priority(s, x), -x.id), reverse=True)
+    return sub in ranked[:left]
 
 
 def publish(s: Session, submission_id: int) -> dict[str, Any]:
@@ -247,9 +283,10 @@ def publish(s: Session, submission_id: int) -> dict[str, Any]:
         raise RetryLater("awaiting approval: campaign rules not fully visible", dt.timedelta(hours=1))
     pub = get_publisher(a)
     from .publishing import ManualPublisher, PublishResult
-    if a.platform == "youtube" and not isinstance(pub, ManualPublisher) and youtube_quota_left(s) <= 0:
-        res = PublishResult(ok=False, error=f"dzienny limit YouTube API wykorzystany ({youtube_daily_uploads()} "
-                                            "uploadów/dobę na projekt Google; można wnioskować o zwiększenie)")
+    if a.platform == "youtube" and not isinstance(pub, ManualPublisher) and not youtube_api_slot(s, sub):
+        res = PublishResult(ok=False, error=f"dzienny limit YouTube API ({youtube_daily_uploads()} uploadów/dobę "
+                                            "na projekt Google) zarezerwowany dla cenniejszych klipów — wniosek o "
+                                            "zwiększenie limitu: panel Auto-publikacja")
     else:
         res = pub.publish(Path(clip.path), sub.caption, a)
     if res.ok and res.url:

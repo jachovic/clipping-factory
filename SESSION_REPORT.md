@@ -100,3 +100,9 @@ Crayo API calls · Telegram live messages · Whop bounties · YouTube upload · 
 - TikTok OAuth scopes extended (user.info.stats, video.list). Accounts connected earlier must reconnect to get TikTok stats.
 - Duplicate-post guard: posts on auto-publishing accounts are hidden from the owner's to-do and /zadania until the API fails and the clip is handed over.
 - YouTube quota guard: by default ~6 API uploads/day for all channels together (`YOUTUBE_API_UPLOADS_PER_DAY`). Uploads over the limit go to the owner instead of failing.
+- Quota system (legitimate only):
+  - YouTube quota counted per Pacific day, which is how Google resets it.
+  - Scarce API slots go to the highest-value posts; the rest are handed over early.
+  - The Instagram `content_publishing_limit` is checked before each upload.
+  - Dashboard limit status plus a pre-filled Google quota-increase request.
+  - Multi-project quota evasion was deliberately not built: it is against YouTube API policies.

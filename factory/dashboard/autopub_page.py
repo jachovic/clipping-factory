@@ -67,11 +67,49 @@ def _redirect(request: Request, platform: str) -> str:
     return f"{base}/oauth/{platform}/callback"
 
 
+def quota_status(s) -> dict:
+    """Today's API publishing capacity vs. what the factory wants to post — shows when a quota increase pays off."""
+    import datetime as dt
+    from sqlalchemy import func
+    from ..autopublish import auto_capable
+    from ..models import Submission
+    from ..pipeline import youtube_daily_uploads, youtube_quota_day_start, youtube_quota_left
+    from ..ops import now
+    yt = [a for a in s.scalars(select(SocialAccount).where(SocialAccount.platform == "youtube",
+                                                           SocialAccount.status.notin_(["planned", "banned"])))]
+    planned_14d = s.scalar(select(func.count()).select_from(Submission).where(
+        Submission.platform == "youtube", Submission.created_at >= now() - dt.timedelta(days=14))) or 0
+    reset_pl = (youtube_quota_day_start() + dt.timedelta(days=1)).replace(tzinfo=dt.timezone.utc)
+    from zoneinfo import ZoneInfo
+    return {"cap": youtube_daily_uploads(), "left": max(0, youtube_quota_left(s)),
+            "connected": sum(1 for a in yt if auto_capable(a)), "channels": len(yt),
+            "demand_per_day": round(planned_14d / 14, 1),
+            "reset": reset_pl.astimezone(ZoneInfo("Europe/Warsaw")).strftime("%d.%m %H:%M")}
+
+
+def quota_request_text(q: dict) -> str:
+    """Draft for Google's YouTube API quota/audit form (in English, as the form requires). Facts only — the owner
+    reviews and corrects it before sending."""
+    want = max(10, int(q["demand_per_day"] * 1.5 + 0.999))
+    return (
+        "Use case: a single creator/operator publishes short-form clips (YouTube Shorts) to channels they own and "
+        f"manage ({q['channels']} channel(s), all authorized by the owner via OAuth). Videos are edited from footage "
+        "that campaign rights-holders explicitly provide for clipping. No content is uploaded on behalf of third-party users.\n"
+        "API usage: videos.insert (one upload per Short), videos.list/channels.list (statistics of our own videos), "
+        "no scraping, no automated engagement, no mass messaging. Uploads respect a per-channel daily cap and are "
+        "spread over the day.\n"
+        f"Current need: about {q['demand_per_day']} uploads per day; the default quota allows ~{q['cap']} "
+        f"(1,600 units per videos.insert). Requested: {want * 1600 + 2000:,} units/day "
+        f"(~{want} uploads plus statistics calls).\n"
+        "Data handling: OAuth tokens are stored locally on the operator's machine only; no YouTube data is shared or sold.")
+
+
 def render_autopub(msg: str = "", request: Request | None = None) -> str:
     from ..autopublish import connected
     with session() as s:
         accs = list(s.scalars(select(SocialAccount).where(SocialAccount.status.in_(["registered", "active"]))
                               .order_by(SocialAccount.platform, SocialAccount.label)))
+        q = quota_status(s)
     rows = []
     for a in accs:
         con = connected(a)
@@ -116,7 +154,20 @@ sieci kont). Gdy publikacja przez API się nie uda, klip przychodzi do Ciebie ja
 <tr><td>Redirect URI do wpisania w Google</td><td><code>{_esc(g_redirect)}</code> <span class=note>(dla typu Desktop app nie trzeba go wpisywać)</span></td></tr>
 <tr><td>Redirect URI do wpisania w TikTok</td><td><code>{_esc(tt_redirect)}</code></td></tr></table>
 <div style='padding:10px 12px'><button>Zapisz</button></div></form></section>
-<section><h2>3. Instrukcje</h2><div style='padding:6px 12px'>{guides}</div></section>
+<section><h2>3. Limity automatycznej publikacji</h2><div style='padding:6px 12px'>
+<p><b>YouTube:</b> dziś zostało <b>{q['left']} z {q['cap']}</b> uploadów przez API (reset {q['reset']} czasu polskiego,
+wspólne dla wszystkich kanałów). Fabryka planuje średnio <b>{q['demand_per_day']}</b> klipów YouTube dziennie.
+Sloty API dostają najcenniejsze klipy. Pozostałe przychodzą do Ciebie od razu, żebyś miał czas je wrzucić.</p>
+<p><b>Instagram:</b> 50 postów przez API na konto na dobę (sprawdzane przed każdym postem). <b>TikTok:</b> limit dzienny
+na twórcę ustala TikTok; przy przekroczeniu klip przychodzi do Ciebie.</p>
+<p><b>Jak legalnie dostać więcej:</b> wyślij do Google wniosek o zwiększenie limitu (darmowy, zwykle kilka tygodni):
+<a href='https://support.google.com/youtube/contact/yt_api_form' target=_blank rel=noopener>formularz YouTube API</a>.
+Poniżej masz gotowy opis do wklejenia. Sprawdź go i popraw, jeśli coś się nie zgadza. Po zgodzie Google wpisz nowy limit w
+<code>YOUTUBE_API_UPLOADS_PER_DAY</code>.
+<b>Nie twórz kilku projektów Google, żeby obejść limit</b>: zasady YouTube API tego zabraniają, a grozi to odcięciem API i
+ostrzeżeniami dla kanałów.</p>
+<textarea rows=9 style='width:100%' readonly>{_esc(quota_request_text(q))}</textarea></div></section>
+<section><h2>4. Instrukcje</h2><div style='padding:6px 12px'>{guides}</div></section>
 """
 
 

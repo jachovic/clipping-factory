@@ -107,7 +107,7 @@ Kroki (szczegółowe instrukcje są na stronie w panelu):
    - Wpisz klucze, kliknij **Połącz**, a potem złóż wniosek o audyt.
 
 Jeśli publikacja przez API się nie uda (wygasły token, limit), fabryka **nie gubi klipu**. Napisze na Telegramie i wyśle go do ręcznego wrzucenia.
-Limit YouTube: domyślnie Google pozwala na ok. **6 automatycznych uploadów dziennie dla wszystkich kanałów razem**. Kolejne klipy fabryka przysyła Ci do ręcznego wrzucenia. Większy limit: formularz „YouTube API quota extension” w Google Cloud, potem zmień `YOUTUBE_API_UPLOADS_PER_DAY`.
+Limit YouTube: domyślnie Google pozwala na ok. **6 automatycznych uploadów dziennie dla wszystkich kanałów razem**. Limit odnawia się o 9:00 czasu polskiego. Sloty API dostają najcenniejsze klipy, a resztę fabryka od razu przysyła Ci do ręcznego wrzucenia. Większy limit: w panelu **🤖 Auto-publikacja → Limity** jest gotowy wniosek do Google. Wklej go w formularzu, a po zgodzie zmień `YOUTUBE_API_UPLOADS_PER_DAY`. Nie zakładaj kilku projektów Google, żeby obejść limit: zasady YouTube tego zabraniają.
 
 Bonus: dla podłączonych kont wyświetlenia postów i liczba obserwujących są odczytywane **za darmo** z API platformy (bez kredytów Crayo) i nie trzeba ich przepisywać co tydzień.
 Tokeny są zapisywane tylko w `.env` na Twoim komputerze. Nigdy w kodzie ani w logach.

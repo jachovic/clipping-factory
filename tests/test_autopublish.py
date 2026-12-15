@@ -259,3 +259,64 @@ def test_youtube_api_quota_hands_over_instead_of_failing(s, monkeypatch):
     out = publish(s, sub.id)
     assert not called and out["manual"] and "limit YouTube" in out["auto_error"]
     assert sub in owner_publish_queue(s)
+
+
+def test_youtube_slots_go_to_most_valuable_posts(s, monkeypatch):
+    from factory import manager
+    from factory.autopublish import key_for
+    from factory.models import Submission
+    from factory.pipeline import youtube_api_slot
+    from tests.test_core import _published_setup
+    monkeypatch.setenv("YOUTUBE_API_UPLOADS_PER_DAY", "1")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    c, clip = _published_setup(s)
+    chans = s.query(SocialAccount).filter(SocialAccount.platform == "youtube").limit(2).all()
+    subs = []
+    for i, a in enumerate(chans):
+        a.publish_method, a.status = "api", "active"
+        monkeypatch.setenv(key_for("YOUTUBE_REFRESH_TOKEN", a), "rt")
+        x = Submission(campaign_id=c.id, marketplace=c.marketplace, clip_id=clip.id, account_id=a.id,
+                       platform="youtube", status="ready_to_publish")
+        s.add(x); subs.append(x)
+    s.flush()
+    value = {subs[0].id: 1.0, subs[1].id: 5.0}
+    monkeypatch.setattr(manager, "publish_priority", lambda _s, x: value[x.id])
+    assert youtube_api_slot(s, subs[1]) and not youtube_api_slot(s, subs[0])
+
+
+def test_youtube_quota_resets_at_pacific_midnight():
+    import datetime as dt
+    from unittest import mock
+    from factory import pipeline
+    # 2026-07-01 06:30 UTC = 23:30 PDT on 30 June -> quota day started 30 June 07:00 UTC
+    with mock.patch.object(pipeline, "now", lambda: dt.datetime(2026, 7, 1, 6, 30)):
+        assert pipeline.youtube_quota_day_start() == dt.datetime(2026, 6, 30, 7, 0)
+    with mock.patch.object(pipeline, "now", lambda: dt.datetime(2026, 7, 1, 7, 30)):
+        assert pipeline.youtube_quota_day_start() == dt.datetime(2026, 7, 1, 7, 0)
+
+
+def test_instagram_limit_checked_before_upload(s, tmp_path, monkeypatch):
+    from factory.autopublish import InstagramPublisher
+    seed(s)
+    a = s.query(SocialAccount).filter(SocialAccount.platform == "instagram").first()
+    monkeypatch.setenv("IG_TOKEN_" + a.label.upper().replace("-", "_"), "IGtoken")
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        if req.url.path.endswith("/me"):
+            return httpx.Response(200, json={"user_id": "1"})
+        if req.url.path.endswith("/content_publishing_limit"):
+            return httpx.Response(200, json={"data": [{"quota_usage": 50, "config": {"quota_total": 50}}]})
+        return httpx.Response(500)
+    clip = tmp_path / "c.mp4"; clip.write_bytes(b"0")
+    res = InstagramPublisher(client=httpx.Client(transport=httpx.MockTransport(handler)), poll_s=0).publish(clip, "x", a)
+    assert not res.ok and "limit Instagram" in res.error and not any(p.endswith("/media") for p in calls)
+
+
+def test_quota_request_draft_on_page(s):
+    from fastapi.testclient import TestClient
+    from factory.dashboard.app import app
+    seed(s); s.commit()
+    page = TestClient(app).get("/s/autopub").text
+    assert "Limity automatycznej publikacji" in page and "units/day" in page and "Nie twórz kilku projektów" in page
