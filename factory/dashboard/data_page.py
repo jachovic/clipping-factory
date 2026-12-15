@@ -276,7 +276,7 @@ def start_steps() -> list[dict]:
         {"done": secret_present("CRAYO_API_KEY"), "title": "Klucz Crayo", "link": "/s/setup",
          "how": "Crayo → Developers → Create key → wklej w Konfiguracji."},
         {"done": secret_present("TELEGRAM_BOT_TOKEN") and bool(st.telegram_owner_id), "title": "Bot Telegram",
-         "link": "/s/setup", "how": "@BotFather → /newbot → token do Konfiguracji → /start do bota → „Wykryj moje ID”."},
+         "link": "/s/setup", "how": "@BotFather → /newbot → token do Konfiguracji → wyślij botowi kod parowania pokazany w Konfiguracji."},
         {"done": "@" in os.environ.get("OWNER_EMAIL", ""), "title": "Twój Gmail (aliasy kont)", "link": "/s/setup",
          "how": "Wpisz raz w Konfiguracji — asystent kont poda gotowe adresy."},
         {"done": named >= 11, "title": f"Nazwy Twoich kont ({named}/11)", "link": "/s/data",

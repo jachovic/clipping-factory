@@ -293,8 +293,43 @@ COMMANDS: dict[str, Callable[[Session, list[str]], str]] = {
 }
 
 
+def pairing_code(s: Session) -> str:
+    """One-time code shown in the dashboard. Whoever sends it to the bot (while no owner is set) becomes the owner —
+    nobody has to look up a numeric Telegram ID, and a stranger who finds the bot cannot take it over."""
+    import secrets as pysecrets
+    from .ops import get_flag, set_flag
+    code = get_flag(s, "tg_pair_code")
+    if not code:
+        code = f"{pysecrets.randbelow(900000) + 100000}"
+        set_flag(s, "tg_pair_code", code)
+        set_flag(s, "tg_pair_fails", "0")
+    return code
+
+
+def _try_pair(text: str, sender_id: str) -> str:
+    from .config import update_env
+    from .ops import get_flag, set_flag
+    with session() as s:
+        code = pairing_code(s)
+        sent = text.replace("/start", "").strip()
+        if sent == code and sender_id:
+            update_env({"TELEGRAM_OWNER_ID": str(sender_id)})
+            set_flag(s, "tg_pair_code", "")
+            audit(s, "owner", "telegram_owner_paired")
+            return "✅ Połączono z Clipping Factory. Od teraz tylko Ty sterujesz botem i tu będą przychodzić klipy. /help"
+        if sent:
+            fails = int(get_flag(s, "tg_pair_fails", "0") or 0) + 1
+            set_flag(s, "tg_pair_fails", str(fails))
+            if fails >= 10:                         # brute-force guard: new code, shown only in the dashboard
+                set_flag(s, "tg_pair_code", "")
+                audit(s, "telegram", "pairing_code_rotated", level="warning")
+        return "Wyślij kod parowania z panelu fabryki (Konfiguracja → Telegram)."
+
+
 def handle_text(text: str, sender_id: str) -> str | None:
-    if not settings.telegram_owner_id or str(sender_id) != str(settings.telegram_owner_id):
+    if not settings.telegram_owner_id:
+        return _try_pair(text or "", str(sender_id or ""))
+    if str(sender_id) != str(settings.telegram_owner_id):
         with session() as s:
             audit(s, "telegram", "unauthorized_sender", level="warning", sender=str(sender_id))
         return None

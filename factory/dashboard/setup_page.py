@@ -3,6 +3,7 @@ take effect immediately, and every connection can be tested with one click."""
 from __future__ import annotations
 
 import html
+import os
 from typing import Any
 
 import httpx
@@ -25,7 +26,7 @@ FIELDS: list[tuple[str, str, str, bool]] = [
      "Opcjonalne — cena planu ÷ liczba kredytów eksportu. 0 = nieznany.", False),
     ("TELEGRAM_BOT_TOKEN", "Telegram bot token", "Telegram → @BotFather → /newbot → skopiuj token.", True),
     ("TELEGRAM_OWNER_ID", "Twoje Telegram ID",
-     "Napisz /start do swojego bota, potem kliknij „Wykryj moje ID” poniżej (albo wpisz ręcznie).", False),
+     "Nie musisz go szukać: wyślij botowi kod parowania pokazany pod tabelą — ID zapisze się samo.", False),
     ("DAILY_SPEND_LIMIT_USD", "Limit wydatków dziennie (USD)", "Koszty zmienne (np. kredyty Crayo). Domyślnie 5.", False),
     ("MONTHLY_SPEND_LIMIT_USD", "Limit wydatków miesięcznie (USD)", "Domyślnie 60.", False),
     ("CRAYO_TEST_CLIP_CAP", "Limit klipów testowych Crayo",
@@ -137,15 +138,24 @@ def render(msg: str = "") -> str:
     banner = ("<div class=html style='border-color:var(--good)'>✅ Wszystko najważniejsze jest skonfigurowane. "
               "Fabryka działa sama — sprawdzaj Telegram.</div>") if not steps else \
         f"<div class=html style='border-color:var(--warn)'>Do zrobienia: <b>{', '.join(steps)}</b>.</div>"
+    if not secret("TELEGRAM_BOT_TOKEN"):
+        tg_pair = "<div class=note style='padding:0 12px 12px'>Telegram: najpierw wklej token bota (od @BotFather) i zapisz.</div>"
+    elif not os.environ.get("TELEGRAM_OWNER_ID"):
+        from ..telegram_bot import pairing_code
+        with session() as s:
+            code = pairing_code(s)
+        tg_pair = (f"<div class=html style='margin:0 12px 12px'><b>Połącz Telegram:</b> otwórz swojego bota w Telegramie i "
+                   f"wyślij mu ten kod: <code style='font-size:1.4em'>{code}</code> — fabryka zapisze Twoje ID sama "
+                   f"(odśwież stronę po chwili).</div>")
+    else:
+        tg_pair = "<div class=note style='padding:0 12px 12px'>Telegram połączony ✅</div>"
     return f"""
 {f"<div class=html>{_esc(msg)}</div>" if msg else ""}
 {banner}
 <section><h2>1. Klucze i limity</h2><form method=post action='/setup/save'>
 <table>{''.join(rows)}</table>
 <div style='padding:10px 12px'><button>Zapisz i przetestuj</button></div></form>
-<div style='padding:0 12px 12px'><form method=post action='/setup/telegram-detect' style='display:inline'>
-<button>Wykryj moje Telegram ID</button></form>
-<span class=note> — najpierw wyślij <code>/start</code> do swojego bota w Telegramie.</span></div></section>
+{tg_pair}</section>
 
 <section><h2>2. Konta społecznościowe (11)</h2>
 <div class=note>Wpisz nazwy kont. Marketplaces = gdzie konto jest podpięte (np. content_rewards,clipster,vyro).

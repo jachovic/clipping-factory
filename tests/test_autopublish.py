@@ -378,3 +378,34 @@ def test_hand_posted_clip_detected_by_caption(s, monkeypatch):
                      "caption": "This comeback was INSANE 🔥 wait for the end #ad #clipping"}]
     assert detect_manual_posts(s, platform_stats=FakeStats()) == [sub.id]
     assert sub.published_url == "https://www.instagram.com/reel/NEW/" and sub.status == "awaiting_submission"
+
+
+def test_telegram_pairing_code(s, monkeypatch):
+    from factory import telegram_bot
+    from factory.telegram_bot import handle_text, pairing_code
+    monkeypatch.delenv("TELEGRAM_OWNER_ID", raising=False)
+    monkeypatch.setattr("factory.config.update_env", lambda v: __import__("os").environ.update(v))
+    code = pairing_code(s); s.commit()
+    assert "kod parowania" in handle_text("/start", "111")
+    assert "kod parowania" in handle_text("000000", "222")       # stranger guessing: no takeover
+    assert "Połączono" in handle_text(f"/start {code}", "333")
+    assert __import__("os").environ["TELEGRAM_OWNER_ID"] == "333"
+    assert handle_text(code, "222") is None                        # owner set: strangers ignored
+
+
+def test_pairing_code_rotates_after_many_wrong_guesses(s, monkeypatch):
+    from factory.telegram_bot import handle_text, pairing_code
+    monkeypatch.delenv("TELEGRAM_OWNER_ID", raising=False)
+    code = pairing_code(s); s.commit()
+    for i in range(10):
+        handle_text(f"{100000 + i}" if f"{100000 + i}" != code else "1", "9")
+    s.expire_all()
+    assert pairing_code(s) != code
+
+
+def test_setup_page_shows_pairing_code(s, monkeypatch):
+    from fastapi.testclient import TestClient
+    from factory.dashboard.app import app
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+    monkeypatch.delenv("TELEGRAM_OWNER_ID", raising=False)
+    assert "wyślij mu ten kod" in TestClient(app).get("/s/setup").text

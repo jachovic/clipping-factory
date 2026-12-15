@@ -32,7 +32,7 @@ wrzucanie postów z Twoich kont i zgłaszanie linków.
 2. **Telegram:**
    - @BotFather → `/newbot`;
    - skopiuj token → wklej → zapisz;
-   - napisz `/start` do swojego bota → **Wykryj moje Telegram ID**.
+   - panel pokaże 6-cyfrowy **kod parowania**. Wyślij go swojemu botowi w Telegramie i gotowe. ID zapisze się samo.
 3. **Twój Gmail:** wpisz raz, a asystent kont poda gotowe aliasy (`adres+tiktok3@gmail.com`).
 4. (Opcjonalnie) **Anthropic API key**, czyli lepszy wybór momentów przez AI. Limity wydatków i godziny publikacji (domyślnie 9–23) też ustawiasz tutaj.
 5. **Pełna diagnostyka** → ma pokazać **WSZYSTKO GOTOWE**.
@@ -72,7 +72,7 @@ Po 10–20 minutach klipy są gotowe.
 
 ## Codziennie (10–20 min) → panel **✅ Do zrobienia** + Telegram
 1. **Publikuj.**
-   - Bot przysyła na telefon klip z gotowym opisem i wskazanym kontem (między 9 a 23).
+   - Bot przysyła na telefon klip z gotowym opisem i wskazanym kontem (między 9 a 23). Na kontach z **🤖 Auto-publikacją** fabryka wrzuca sama i ten krok znika.
    - Wrzuć go z **dokładnie tym opisem**.
    - Wklej sam link do posta w czacie z botem. Fabryka sama rozpozna, który to klip. Na podłączonych kontach nie trzeba nawet tego: fabryka znajdzie post po opisie w ciągu ~30 min.
 2. **Zgłaszaj od razu.**

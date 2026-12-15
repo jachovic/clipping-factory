@@ -109,3 +109,4 @@ Crayo API calls · Telegram live messages · Whop bounties · YouTube upload · 
 - Less owner work:
   - Pasting a bare post link (or share text) to the Telegram bot records it. It is matched by platform and @handle; when several clips fit, the bot asks instead of guessing.
   - The `detect_posts` job (every 30 min) finds hand-posted clips on API-connected accounts by caption and records them. Nothing needs pasting.
+- Telegram pairing: send the 6-digit code from the dashboard to the bot to become its owner. No ID lookup needed; the code rotates after 10 wrong guesses.
