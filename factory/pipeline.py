@@ -207,6 +207,24 @@ def owner_publish_queue(s: Session) -> list[Submission]:
     return [x for x in subs if owner_publishes(x, accs.get(x.account_id))]
 
 
+def youtube_daily_uploads() -> int:
+    """videos.insert costs 1600 of the default 10,000 daily quota units per Google project -> 6 uploads/day across
+    ALL connected channels. Raise YOUTUBE_API_UPLOADS_PER_DAY after Google grants a quota increase."""
+    import os
+    try:
+        return max(0, int(os.environ.get("YOUTUBE_API_UPLOADS_PER_DAY", "6")))
+    except ValueError:
+        return 6
+
+
+def youtube_quota_left(s: Session) -> int:
+    used = s.scalar(select(func.count()).select_from(Submission).where(
+        Submission.platform == "youtube", Submission.published_at >= now() - dt.timedelta(hours=24),
+        Submission.publish_confirmation.not_in(["", HANDED_TO_OWNER]),
+        Submission.publish_confirmation.not_like("confirmed by owner%"))) or 0   # = uploaded through the API
+    return youtube_daily_uploads() - used
+
+
 def publish(s: Session, submission_id: int) -> dict[str, Any]:
     sub = s.get(Submission, submission_id)
     if sub.status not in ("ready_to_publish",):
@@ -228,7 +246,12 @@ def publish(s: Session, submission_id: int) -> dict[str, Any]:
                           "why": "Some campaign rules are only visible after login. Read them, then approve."})
         raise RetryLater("awaiting approval: campaign rules not fully visible", dt.timedelta(hours=1))
     pub = get_publisher(a)
-    res = pub.publish(Path(clip.path), sub.caption, a)
+    from .publishing import ManualPublisher, PublishResult
+    if a.platform == "youtube" and not isinstance(pub, ManualPublisher) and youtube_quota_left(s) <= 0:
+        res = PublishResult(ok=False, error=f"dzienny limit YouTube API wykorzystany ({youtube_daily_uploads()} "
+                                            "uploadów/dobę na projekt Google; można wnioskować o zwiększenie)")
+    else:
+        res = pub.publish(Path(clip.path), sub.caption, a)
     if res.ok and res.url:
         mark_published(s, sub, res.url, res.confirmation)
         return {"published": res.url}

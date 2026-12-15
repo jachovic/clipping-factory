@@ -228,3 +228,34 @@ def test_auto_posts_are_not_owner_tasks_until_handed_over(s, monkeypatch):
     monkeypatch.setattr("factory.notify.telegram_send_video", lambda *a, **k: False)
     publish(s, sub.id)
     assert sub in owner_publish_queue(s) and f"PUBLIKUJ #{sub.id}" in c_tasks(s, [])
+
+
+def test_youtube_api_quota_hands_over_instead_of_failing(s, monkeypatch):
+    from factory import pipeline
+    from factory.autopublish import key_for
+    from factory.pipeline import mark_published, owner_publish_queue, plan_submissions, publish, youtube_quota_left
+    from tests.test_core import _published_setup
+    monkeypatch.setenv("YOUTUBE_API_UPLOADS_PER_DAY", "1")
+    c, clip = _published_setup(s)
+    c.platforms, c.status = ["youtube"], "active"
+    sub = plan_submissions(s, clip)[0]
+    a = s.get(SocialAccount, sub.account_id)
+    a.publish_method = "api"
+    monkeypatch.setenv(key_for("YOUTUBE_REFRESH_TOKEN", a), "rt")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid")
+    s.flush()
+    assert youtube_quota_left(s) == 1
+    # another channel already used today's API upload; owner-confirmed manual posts do not count
+    from factory.models import Submission
+    a2 = s.query(SocialAccount).filter(SocialAccount.platform == "youtube", SocialAccount.id != a.id).first()
+    other = Submission(campaign_id=c.id, marketplace=c.marketplace, clip_id=clip.id, account_id=a2.id,
+                       platform="youtube", status="ready_to_publish")
+    s.add(other); s.flush()
+    mark_published(s, other, "https://www.youtube.com/shorts/aaaaaaaaaaa", "aaaaaaaaaaa")
+    assert youtube_quota_left(s) == 0
+    called = []
+    monkeypatch.setattr(pipeline, "get_publisher", lambda acc: type("P", (), {"publish": lambda *x: called.append(1)})())
+    monkeypatch.setattr("factory.notify.telegram_send_video", lambda *a, **k: False)
+    out = publish(s, sub.id)
+    assert not called and out["manual"] and "limit YouTube" in out["auto_error"]
+    assert sub in owner_publish_queue(s)

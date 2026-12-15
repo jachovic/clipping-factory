@@ -44,11 +44,14 @@ Google pokaże ostrzeżenie o niezweryfikowanej aplikacji — to Twoja aplikacja
 <li>Kliknij <b>Połącz</b> przy kanale i wybierz w Google właściwy kanał (konta marki są na liście).</li>
 <li>Jeśli pierwszy film wyjdzie jako prywatny, Google wymaga audytu projektu:
 <a href='https://support.google.com/youtube/contact/yt_api_form' target=_blank rel=noopener>formularz audytu YouTube API</a>
-(darmowy). Do tego czasu YouTube zostaje ręczny.</li></ol>""",
+(darmowy). Do tego czasu YouTube zostaje ręczny.</li>
+<li>Limit: domyślnie ok. <b>6 automatycznych uploadów na dobę dla wszystkich kanałów razem</b> (1600 z 10 000 jednostek
+na upload). Nadmiar fabryka przysyła do ręcznej publikacji. Większy limit: wniosek o zwiększenie kwoty w tym samym
+formularzu, potem ustaw <code>YOUTUBE_API_UPLOADS_PER_DAY</code>.</li></ol>""",
     "tiktok": """<ol>
 <li><a href='https://developers.tiktok.com/apps' target=_blank rel=noopener>developers.tiktok.com</a> → <i>Manage apps →
-Connect an app</i> → dodaj produkty <b>Login Kit</b> i <b>Content Posting API</b> (włącz <i>Direct Post</i>), zakres
-<code>video.publish</code>. Jako Redirect URI wpisz adres z pola poniżej.</li>
+Connect an app</i> → dodaj produkty <b>Login Kit</b> i <b>Content Posting API</b> (włącz <i>Direct Post</i>), zakresy
+<code>video.publish</code>, <code>video.list</code>, <code>user.info.stats</code> (dwa ostatnie: darmowe statystyki). Jako Redirect URI wpisz adres z pola poniżej.</li>
 <li>Wklej Client key i secret poniżej, kliknij <b>Połącz</b> przy koncie TikTok.</li>
 <li><b>Ważne:</b> dopóki TikTok nie zaudytuje aplikacji, posty z API są tylko <b>prywatne</b> (wymóg TikToka). Złóż wniosek o
 audyt w panelu aplikacji (<i>Content Posting API → Apply for audit</i>). Do tego czasu fabryka wykryje prywatny post i

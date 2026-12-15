@@ -100,13 +100,15 @@ Kroki (szczegółowe instrukcje są na stronie w panelu):
    - Wygeneruj token i wklej go przy koncie → **Zapisz token**.
    - Jeśli wpiszesz też `INSTAGRAM_APP_SECRET`, token zostanie zamieniony na długoterminowy i będzie odświeżany automatycznie.
 2. **YouTube:**
-   - W console.cloud.google.com włącz *YouTube Data API v3* i utwórz klienta OAuth typu „Aplikacja internetowa” z adresem przekierowania pokazanym w panelu.
+   - W console.cloud.google.com włącz *YouTube Data API v3* i utwórz klienta OAuth typu **Desktop app** (aplikacja komputerowa).
    - Wpisz `GOOGLE_CLIENT_ID` i `GOOGLE_CLIENT_SECRET`, potem przy kanale kliknij **Połącz** i zaloguj się normalnie w Google.
 3. **TikTok:**
    - Na developers.tiktok.com utwórz aplikację z *Content Posting API* (Direct Post).
    - Wpisz klucze, kliknij **Połącz**, a potem złóż wniosek o audyt.
 
 Jeśli publikacja przez API się nie uda (wygasły token, limit), fabryka **nie gubi klipu**. Napisze na Telegramie i wyśle go do ręcznego wrzucenia.
+Limit YouTube: domyślnie Google pozwala na ok. **6 automatycznych uploadów dziennie dla wszystkich kanałów razem**. Kolejne klipy fabryka przysyła Ci do ręcznego wrzucenia. Większy limit: formularz „YouTube API quota extension” w Google Cloud, potem zmień `YOUTUBE_API_UPLOADS_PER_DAY`.
+
 Bonus: dla podłączonych kont wyświetlenia postów i liczba obserwujących są odczytywane **za darmo** z API platformy (bez kredytów Crayo) i nie trzeba ich przepisywać co tydzień.
 Tokeny są zapisywane tylko w `.env` na Twoim komputerze. Nigdy w kodzie ani w logach.
 

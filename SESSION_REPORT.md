@@ -98,3 +98,5 @@ Crayo API calls · Telegram live messages · Whop bounties · YouTube upload · 
   - This also works with no Crayo key.
 - Daily `account_sync` job: followers and 7-day views for connected accounts, so those accounts drop off the weekly hand-copy list.
 - TikTok OAuth scopes extended (user.info.stats, video.list). Accounts connected earlier must reconnect to get TikTok stats.
+- Duplicate-post guard: posts on auto-publishing accounts are hidden from the owner's to-do and /zadania until the API fails and the clip is handed over.
+- YouTube quota guard: by default ~6 API uploads/day for all channels together (`YOUTUBE_API_UPLOADS_PER_DAY`). Uploads over the limit go to the owner instead of failing.
