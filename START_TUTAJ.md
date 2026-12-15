@@ -81,6 +81,34 @@ Po 10–20 minutach klipy są gotowe.
    - Fabryka przypomni, zanim termin minie.
 3. **Nowe kampanie:** gdy bot napisze o nowej wybranej kampanii, zrób z nią Etap 4.
 
+## Auto-publikacja (opcjonalnie, jednorazowo ~30–60 min) → panel **🤖 Auto-publikacja**
+Fabryka może sama wrzucać klipy przez **oficjalne API** platform (bez botów w przeglądarce, bez ryzyka bana za automatyzację).
+Gdy konto jest połączone, nie dostajesz już klipu do ręcznego wrzucenia. Fabryka publikuje sama i zapisuje link.
+Ty tylko zgłaszasz link w kampanii.
+
+| Platforma | Co da się zautomatyzować | Ograniczenie |
+|---|---|---|
+| Instagram (Reels) | Wszystko, od razu | Konto Business/Creator, dodane jako tester w Twojej aplikacji Meta |
+| YouTube (Shorts) | Wszystko | Dopóki Google nie zatwierdzi aplikacji (audyt), filmy mogą wychodzić jako prywatne. Wtedy fabryka wraca do trybu ręcznego. |
+| TikTok | Wszystko po audycie | Przed audytem TikTok pozwala tylko na posty prywatne. Do tego czasu zostaje tryb ręczny. |
+| X | — | API do postowania jest płatne, więc zostaje tryb ręczny |
+
+Kroki (szczegółowe instrukcje są na stronie w panelu):
+1. **Instagram:**
+   - Na developers.facebook.com utwórz aplikację typu „Business” i dodaj produkt *Instagram API with Instagram Login*.
+   - Dodaj swoje konta IG jako testerów.
+   - Wygeneruj token i wklej go przy koncie → **Zapisz token**.
+   - Jeśli wpiszesz też `INSTAGRAM_APP_SECRET`, token zostanie zamieniony na długoterminowy i będzie odświeżany automatycznie.
+2. **YouTube:**
+   - W console.cloud.google.com włącz *YouTube Data API v3* i utwórz klienta OAuth typu „Aplikacja internetowa” z adresem przekierowania pokazanym w panelu.
+   - Wpisz `GOOGLE_CLIENT_ID` i `GOOGLE_CLIENT_SECRET`, potem przy kanale kliknij **Połącz** i zaloguj się normalnie w Google.
+3. **TikTok:**
+   - Na developers.tiktok.com utwórz aplikację z *Content Posting API* (Direct Post).
+   - Wpisz klucze, kliknij **Połącz**, a potem złóż wniosek o audyt.
+
+Jeśli publikacja przez API się nie uda (wygasły token, limit), fabryka **nie gubi klipu**. Napisze na Telegramie i wyśle go do ręcznego wrzucenia.
+Tokeny są zapisywane tylko w `.env` na Twoim komputerze. Nigdy w kodzie ani w logach.
+
 ## Raz w tygodniu (~10 min) → panel **📝 Wpisz dane**
 - **Statystyki tygodnia:** z aplikacji przepisz obserwujących i wyświetlenia z 7 dni.
 - **Wyniki:** z panelu marketplace przepisz status, kwalifikowane wyświetlenia i kwoty.

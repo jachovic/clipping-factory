@@ -178,7 +178,9 @@ def plan_submissions(s: Session, clip: Clip) -> list[Submission]:
         s.add(sub)
         s.flush()
         created.append(sub)
-        enqueue(s, "publish", {"submission_id": sub.id}, run_at=sub.scheduled_for, dedupe_key=f"publish:{sub.id}")
+        from .publishing import ManualPublisher
+        kind = "publish" if isinstance(get_publisher(a), ManualPublisher) else "publish_auto"
+        enqueue(s, kind, {"submission_id": sub.id}, run_at=sub.scheduled_for, dedupe_key=f"publish:{sub.id}")
         clip.status = "ready_to_publish"
     return created
 
@@ -209,8 +211,14 @@ def publish(s: Session, submission_id: int) -> dict[str, Any]:
     if res.ok and res.url:
         mark_published(s, sub, res.url, res.confirmation)
         return {"published": res.url}
+    if not res.manual_task and res.error:
+        # automatic publishing failed: tell the owner why once, and hand the clip over manually so nothing is lost
+        sub.last_error = res.error[:500]
+        audit(s, "publisher", "auto_publish_failed", "submission", sub.id, level="warning", error=res.error[:300])
+        notify(s, "publish_failed", f"Auto-publikacja na {a.platform}/@{a.username or a.label} nie wyszła: "
+                                    f"{res.error[:200]} — klip przychodzi do ręcznej publikacji.")
+        res.manual_task = "fallback to manual"
     if res.manual_task:
-        sub.last_error = ""
         text = (f"PUBLISH #{sub.id} on {a.platform}/@{a.username or a.label} — '{c.name}'\n"
                 + (f"Title: {qc.youtube_title(clip)}\n" if a.platform == "youtube" else "")
                 + f"Caption (copy):\n{sub.caption}\n\nAfter posting reply: /posted {sub.id} <post-url>")
@@ -219,10 +227,8 @@ def publish(s: Session, submission_id: int) -> dict[str, Any]:
             notify(s, "publish_task", text + f"\nFile: {clip.path}")
         else:
             audit(s, "notify", "notify:publish_task", "submission", sub.id, sent_video=True)
-        return {"manual": True}
-    sub.last_error = res.error
-    notify(s, "publish_failed", f"Publishing #{sub.id} failed: {res.error[:200]}")
-    raise RuntimeError(res.error)
+        return {"manual": True, "auto_error": res.error or None}
+    return {"manual": True}
 
 
 def mark_published(s: Session, sub: Submission, url: str, confirmation: str = "") -> None:

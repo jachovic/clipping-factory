@@ -36,7 +36,7 @@ async def same_origin_posts(request: Request, call_next):
     return await call_next(request)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
-SECTIONS = [("start", "🚀 Start"), ("setup", "⚙ Konfiguracja"), ("data", "📝 Wpisz dane"), ("todo", "✅ Do zrobienia"),
+SECTIONS = [("start", "🚀 Start"), ("setup", "⚙ Konfiguracja"), ("data", "📝 Wpisz dane"), ("todo", "✅ Do zrobienia"), ("autopub", "🤖 Auto-publikacja"),
             ("network", "🕸 Sieć kont"), ("overview", "Overview"), ("manager", "AI Agency Manager"), ("discovery", "Campaign Discovery"),
             ("intelligence", "Campaign Intelligence"), ("profitability", "Campaign Profitability"),
             ("integrations", "Integration Setup"), ("accounts", "Social Accounts"),
@@ -251,7 +251,14 @@ def login(token: str):
 def page(request: Request, section: str = "start", _: None = Depends(auth)):
     if section not in dict(SECTIONS):
         raise HTTPException(404)
-    ctx = build(section, request.query_params.get("msg", "")[:500])
+    if section == "autopub":
+        from .autopub_page import render_autopub
+        with session() as s:
+            o = overview(s)
+        ctx = {"kpis": [], "tables": [], "html": render_autopub(request.query_params.get("msg", "")[:500], request),
+               "run_state": o["run_state"], "pending_approvals": o["pending_approvals"]}
+    else:
+        ctx = build(section, request.query_params.get("msg", "")[:500])
     if section == "overview":
         from .setup_page import missing_essentials
         with session() as s:
@@ -331,3 +338,6 @@ app.include_router(_setup_router)
 from .data_page import router as _data_router  # noqa: E402
 
 app.include_router(_data_router)
+from .autopub_page import router as _autopub_router  # noqa: E402
+
+app.include_router(_autopub_router)

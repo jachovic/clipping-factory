@@ -70,7 +70,7 @@ def run_state(s: Session) -> str:
 
 # ------------------------------------------------------------------ job queue
 # Jobs that create new outward-facing work are blocked when paused.
-NEW_WORK_KINDS = {"produce_clip", "crayo_autoclip", "publish", "submit"}
+NEW_WORK_KINDS = {"produce_clip", "crayo_autoclip", "publish", "publish_auto", "submit"}
 
 
 def enqueue(s: Session, kind: str, payload: dict | None = None, *, run_at: dt.datetime | None = None,
@@ -93,7 +93,7 @@ def enqueue(s: Session, kind: str, payload: dict | None = None, *, run_at: dt.da
 
 # Long-running kinds (transcription/rendering/downloads) run in their own worker lane and get a longer
 # grace period before being considered abandoned by a crashed worker.
-HEAVY_KINDS = {"produce_clip", "fetch_source"}
+HEAVY_KINDS = {"produce_clip", "fetch_source", "publish_auto"}   # uploads + processing waits
 HEAVY_STALE_MIN = 360
 
 

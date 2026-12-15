@@ -509,3 +509,16 @@ def h_watchdog(s: Session, job: Job) -> dict:
 
 HANDLERS.update({"maintenance": h_maintenance, "watchdog": h_watchdog})
 SCHEDULE.update({"maintenance": 1440, "watchdog": 60})
+
+HANDLERS["publish_auto"] = h_publish        # same handler; runs in the heavy lane (uploads, processing waits)
+
+
+def h_token_refresh(s: Session, job: Job) -> dict:
+    """Instagram long-lived tokens expire after 60 days; refreshing daily keeps auto-publishing alive."""
+    from .autopublish import refresh_instagram_tokens
+    accs = list(s.scalars(select(SocialAccount).where(SocialAccount.platform == "instagram")))
+    return {"refreshed": refresh_instagram_tokens(accs)}
+
+
+HANDLERS["token_refresh"] = h_token_refresh
+SCHEDULE["token_refresh"] = 1440

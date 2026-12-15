@@ -83,3 +83,13 @@ Crayo API calls · Telegram live messages · Whop bounties · YouTube upload · 
 3. Zach Top at the 60th CMA Awards — $2.00 CPM, $1.5k left
 4. Backyard Breaks — $2.00 CPM, $10.6k left
 5. Kitsch x Nic Vans — $1.50 CPM, $39.7k left
+
+## Session 8 — automatic publishing (official APIs)
+- New panel **🤖 Auto-publikacja** with per-account connect buttons:
+  - Google OAuth for YouTube; TikTok OAuth with PKCE; an Instagram token field.
+  - OAuth state is one-time, and tokens are saved only to `.env`.
+- Instagram Reels: container → resumable upload → status poll → publish → permalink. Long-lived tokens are refreshed daily (`token_refresh` job).
+- TikTok Direct Post. Private-only results (pre-audit) are not counted as published.
+- Accounts with `publish_method=api` get `publish_auto` jobs (heavy lane). Any API failure falls back to the manual Telegram flow, so no clip is lost.
+- Tests: mocked Instagram and TikTok flows, OAuth state rejection and reuse, fallback to manual. 84 passed, 2 skipped.
+- Not verified live: needs your Meta, Google and TikTok developer apps.

@@ -69,6 +69,14 @@ class YouTubePublisher:
 
 
 def get_publisher(account: SocialAccount):
-    if account.publish_method == "api" and account.platform == "youtube":
-        return YouTubePublisher()
+    """Official-API publisher when the owner connected the account and left auto-publishing on, else manual."""
+    if account.publish_method == "api":
+        from .autopublish import InstagramPublisher, TikTokPublisher, connected
+        if connected(account):
+            if account.platform == "youtube":
+                return YouTubePublisher()
+            if account.platform == "instagram":
+                return InstagramPublisher()
+            if account.platform == "tiktok":
+                return TikTokPublisher()
     return ManualPublisher()
