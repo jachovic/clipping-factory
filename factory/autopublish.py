@@ -319,6 +319,46 @@ class PlatformStats:
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             return None
 
+    def recent_posts(self, account: SocialAccount) -> list[dict]:
+        """The account's latest posts [{url, caption, id}] — used to find clips the owner posted by hand, so they
+        never have to paste links back. Empty when the platform does not answer."""
+        if account.platform not in SUPPORTED or not connected(account):
+            return []
+        tok = self._token(account)
+        if not tok:
+            return []
+        try:
+            if account.platform == "instagram":
+                r = self.http.get(f"{IG_API}/me/media", params={"fields": "id,permalink,caption", "limit": 25,
+                                                                 "access_token": tok})
+                return [{"id": m["id"], "url": m.get("permalink"), "caption": m.get("caption") or ""}
+                        for m in r.json().get("data", [])] if r.status_code == 200 else []
+            if account.platform == "youtube":
+                h = {"Authorization": f"Bearer {tok}"}
+                ch = self.http.get("https://www.googleapis.com/youtube/v3/channels",
+                                   params={"part": "contentDetails", "mine": "true"}, headers=h)
+                items = ch.json().get("items") if ch.status_code == 200 else None
+                if not items:
+                    return []
+                uploads = items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+                r = self.http.get("https://www.googleapis.com/youtube/v3/playlistItems", headers=h,
+                                  params={"part": "snippet", "playlistId": uploads, "maxResults": 25})
+                out = []
+                for it in (r.json().get("items") or []) if r.status_code == 200 else []:
+                    sn = it["snippet"]
+                    vid = sn["resourceId"]["videoId"]
+                    out.append({"id": vid, "url": f"https://www.youtube.com/shorts/{vid}",
+                                "caption": f"{sn.get('title', '')}\n{sn.get('description', '')}"})
+                return out
+            r = self.http.post(f"{TT_API}/video/list/", params={"fields": "id,title,video_description,share_url"},
+                               headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+                               json={"max_count": 20})
+            vids = (r.json().get("data") or {}).get("videos") if r.status_code == 200 else None
+            return [{"id": v["id"], "url": v.get("share_url") or f"https://www.tiktok.com/@{account.username}/video/{v['id']}",
+                     "caption": v.get("video_description") or v.get("title") or ""} for v in vids or []]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return []
+
     def _youtube(self, account, tok, url, confirmation):
         m = _YT_ID.search(url or "")
         vid = m.group(1) if m else confirmation

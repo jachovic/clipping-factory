@@ -530,5 +530,13 @@ def h_account_sync(s: Session, job: Job) -> dict:
 
 
 HANDLERS["account_sync"] = h_account_sync
+
+
+def h_detect_posts(s: Session, job: Job) -> dict:
+    return {"detected": pipeline.detect_manual_posts(s)}
+
+
+HANDLERS["detect_posts"] = h_detect_posts
+SCHEDULE["detect_posts"] = 30
 SCHEDULE["account_sync"] = 1440
 SCHEDULE["token_refresh"] = 1440

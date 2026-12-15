@@ -261,6 +261,89 @@ def youtube_api_slot(s: Session, sub: Submission) -> bool:
     return sub in ranked[:left]
 
 
+_URL_RE = __import__("re").compile(r"https?://\S+")
+_PLATFORM_HOSTS = {"tiktok": ("tiktok.com",), "youtube": ("youtube.com", "youtu.be"), "instagram": ("instagram.com",),
+                   "x": ("x.com", "twitter.com")}
+
+
+def _connected(a: SocialAccount) -> bool:
+    from .autopublish import connected
+    return connected(a)
+
+
+def platform_of_url(url: str) -> str | None:
+    host = url.split("/")[2].lower() if url.count("/") >= 2 else ""
+    for p, hosts in _PLATFORM_HOSTS.items():
+        if any(host == h or host.endswith("." + h) for h in hosts):
+            return p
+    return None
+
+
+def match_posted_link(s: Session, text: str) -> tuple[Submission | None, list[Submission], str | None]:
+    """Owner pasted/shared a post link (share text allowed). Find the one post it belongs to. Returns
+    (match, candidates, url): match only when unambiguous — a wrong match would submit a clip to the wrong campaign."""
+    m = _URL_RE.search(text or "")
+    if not m:
+        return None, [], None
+    url = m.group(0).rstrip(").,>")
+    platform = platform_of_url(url)
+    if not platform:
+        return None, [], url
+    cands = [x for x in owner_publish_queue(s) if x.platform == platform]
+    handle = __import__("re").search(r"/@([A-Za-z0-9_.]+)", url)
+    if handle:
+        accs = {a.id: a for a in s.scalars(select(SocialAccount).where(SocialAccount.platform == platform))}
+        same = [x for x in cands if (accs.get(x.account_id) and
+                                     (accs[x.account_id].username or "").lstrip("@").lower() == handle.group(1).lower())]
+        if same:
+            cands = same
+    handed = [x for x in cands if x.publish_confirmation == HANDED_TO_OWNER]
+    pool = handed or cands
+    return (pool[0] if len(pool) == 1 else None), cands, url
+
+
+def _caption_key(text: str) -> str:
+    import re
+    words = re.sub(r"[#@]\w+|https?://\S+", " ", (text or "").lower())
+    return " ".join(re.findall(r"\w+", words))[:80]
+
+
+def detect_manual_posts(s: Session, platform_stats=None) -> list[int]:
+    """Clips the owner posted by hand on API-connected accounts are found by their caption and recorded
+    automatically — no link pasting. Only exact, unambiguous caption matches count."""
+    from .autopublish import PlatformStats, connected
+    queue = owner_publish_queue(s)
+    if not queue:
+        return []
+    ps = platform_stats or PlatformStats()
+    known = set(s.scalars(select(Submission.published_url).where(Submission.published_url.is_not(None))))
+    by_acc: dict[int, list[Submission]] = {}
+    for x in queue:     # only posts the owner could already have posted (saves API quota)
+        if x.publish_confirmation == HANDED_TO_OWNER or (x.scheduled_for and x.scheduled_for <= now()):
+            by_acc.setdefault(x.account_id, []).append(x)
+    found = []
+    for acc_id, subs in by_acc.items():
+        acc = s.get(SocialAccount, acc_id)
+        if acc is None or not connected(acc):
+            continue
+        posts = [p for p in ps.recent_posts(acc) if p.get("url") and p["url"] not in known]
+        for sub in subs:
+            key = _caption_key(sub.caption)
+            if len(key) < 12:
+                continue
+            hits = [p for p in posts if key[:60] in _caption_key(p["caption"])]
+            rivals = [x for x in subs if x.id != sub.id and _caption_key(x.caption)[:60] == key[:60]]
+            if len(hits) == 1 and not rivals:
+                mark_published(s, sub, hits[0]["url"], "confirmed by owner (auto-detected on account)")
+                known.add(hits[0]["url"])
+                posts.remove(hits[0])
+                found.append(sub.id)
+    if found:
+        notify(s, "auto_detected", f"Znalazłem {len(found)} Twoich ręcznie wrzuconych postów — zapisane, "
+                                   "nie musisz wklejać linków ✅")
+    return found
+
+
 def publish(s: Session, submission_id: int) -> dict[str, Any]:
     sub = s.get(Submission, submission_id)
     if sub.status not in ("ready_to_publish",):
@@ -303,7 +386,9 @@ def publish(s: Session, submission_id: int) -> dict[str, Any]:
         sub.publish_confirmation = HANDED_TO_OWNER
         text = (f"PUBLISH #{sub.id} on {a.platform}/@{a.username or a.label} — '{c.name}'\n"
                 + (f"Title: {qc.youtube_title(clip)}\n" if a.platform == "youtube" else "")
-                + f"Caption (copy):\n{sub.caption}\n\nAfter posting reply: /posted {sub.id} <post-url>")
+                + f"Caption (copy):\n{sub.caption}\n\nPo wrzuceniu wklej tu po prostu link do posta"
+                + (" (albo nic — konto jest podłączone, fabryka sama znajdzie post)" if _connected(a) else "")
+                + f".\n(ręcznie: /posted {sub.id} <link>)")
         from .notify import telegram_send_video
         if not telegram_send_video(Path(clip.path), text):
             notify(s, "publish_task", text + f"\nFile: {clip.path}")

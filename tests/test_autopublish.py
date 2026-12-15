@@ -320,3 +320,61 @@ def test_quota_request_draft_on_page(s):
     seed(s); s.commit()
     page = TestClient(app).get("/s/autopub").text
     assert "Limity automatycznej publikacji" in page and "units/day" in page and "Nie twórz kilku projektów" in page
+
+
+def test_bare_link_in_telegram_is_matched(s, monkeypatch):
+    from factory.pipeline import plan_submissions
+    from factory.telegram_bot import c_link
+    from tests.test_core import _published_setup
+    c, clip = _published_setup(s)
+    c.platforms = ["tiktok", "youtube"]
+    subs = {x.platform: x for x in plan_submissions(s, clip)}
+    s.flush()
+    out = c_link(s, "Zobacz mój film! https://www.tiktok.com/@kto/video/7312345678 #fyp")
+    assert "Zapisane jako #%d" % subs["tiktok"].id in out
+    assert subs["tiktok"].published_url == "https://www.tiktok.com/@kto/video/7312345678"
+    assert subs["youtube"].status == "ready_to_publish"
+    assert "już zapisany" in c_link(s, "https://www.tiktok.com/@kto/video/7312345678") or "Nie mam" in \
+        c_link(s, "https://www.tiktok.com/@kto/video/7312345678")
+    assert "Nie mam" in c_link(s, "https://www.instagram.com/reel/abc/")
+
+
+def test_ambiguous_link_asks_instead_of_guessing(s):
+    from factory.models import Submission
+    from factory.pipeline import plan_submissions
+    from factory.telegram_bot import c_link
+    from tests.test_core import _published_setup
+    c, clip = _published_setup(s)
+    c.platforms = ["tiktok"]
+    first = plan_submissions(s, clip)[0]
+    other_acc = s.query(SocialAccount).filter(SocialAccount.platform == "tiktok",
+                                              SocialAccount.id != first.account_id).first()
+    s.add(Submission(campaign_id=c.id, marketplace=c.marketplace, clip_id=clip.id, account_id=other_acc.id,
+                     platform="tiktok", status="ready_to_publish"))
+    s.flush()
+    out = c_link(s, "https://vm.tiktok.com/ZMabc/")
+    assert "Kilka klipów pasuje" in out and first.status == "ready_to_publish"
+
+
+def test_hand_posted_clip_detected_by_caption(s, monkeypatch):
+    import datetime as dt
+    from factory.autopublish import key_for
+    from factory.pipeline import detect_manual_posts, plan_submissions
+    from tests.test_core import _published_setup
+    c, clip = _published_setup(s)
+    c.platforms = ["instagram"]
+    sub = plan_submissions(s, clip)[0]
+    sub.caption = "This comeback was insane 🔥 wait for the end #ad #clipping"
+    from factory.models import now
+    sub.scheduled_for = now() - dt.timedelta(minutes=5)
+    a = s.get(SocialAccount, sub.account_id)       # connected, but the owner posts by hand
+    monkeypatch.setenv(key_for("IG_TOKEN", a), "igt")
+    s.flush()
+
+    class FakeStats:
+        def recent_posts(self, acc):
+            return [{"id": "1", "url": "https://www.instagram.com/reel/OLD/", "caption": "something else entirely"},
+                    {"id": "2", "url": "https://www.instagram.com/reel/NEW/",
+                     "caption": "This comeback was INSANE 🔥 wait for the end #ad #clipping"}]
+    assert detect_manual_posts(s, platform_stats=FakeStats()) == [sub.id]
+    assert sub.published_url == "https://www.instagram.com/reel/NEW/" and sub.status == "awaiting_submission"

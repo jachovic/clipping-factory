@@ -106,3 +106,6 @@ Crayo API calls · Telegram live messages · Whop bounties · YouTube upload · 
   - The Instagram `content_publishing_limit` is checked before each upload.
   - Dashboard limit status plus a pre-filled Google quota-increase request.
   - Multi-project quota evasion was deliberately not built: it is against YouTube API policies.
+- Less owner work:
+  - Pasting a bare post link (or share text) to the Telegram bot records it. It is matched by platform and @handle; when several clips fit, the bot asks instead of guessing.
+  - The `detect_posts` job (every 30 min) finds hand-posted clips on API-connected accounts by caption and records them. Nothing needs pasting.

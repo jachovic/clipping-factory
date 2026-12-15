@@ -168,6 +168,24 @@ def c_posted(s: Session, a: list[str]) -> str:
     return f"#{sub.id} marked published; submission step queued."
 
 
+def c_link(s: Session, text: str) -> str:
+    """The owner just pastes/shares the post link — no numbers, no commands."""
+    match, cands, url = pipeline.match_posted_link(s, text)
+    if url is None:
+        return HELP
+    if match is not None:
+        try:
+            pipeline.mark_published(s, match, url, "confirmed by owner via Telegram (link)")
+        except ValueError:
+            return "Ten link jest już zapisany ✅"
+        c = s.get(Campaign, match.campaign_id)
+        return f"✅ Zapisane jako #{match.id} ({c.name[:40]}). Teraz zgłoś link w kampanii: {c.url}"
+    if not cands:
+        return "Nie mam żadnego klipu czekającego na tej platformie. Jeśli to pomyłka: /posted <nr> <link>"
+    opts = "\n".join(f"/posted {x.id} {url}" for x in cands[:6])
+    return "Kilka klipów pasuje — wybierz właściwy (kliknij/skopiuj):\n" + opts
+
+
 def c_submitted(s: Session, a: list[str]) -> str:
     sub = s.get(Submission, int(a[0])) if a and a[0].isdigit() else None
     if not sub:
@@ -281,6 +299,9 @@ def handle_text(text: str, sender_id: str) -> str | None:
             audit(s, "telegram", "unauthorized_sender", level="warning", sender=str(sender_id))
         return None
     parts = text.strip().split()
+    if parts and not parts[0].startswith("/") and "http" in text:
+        with session() as s:
+            return c_link(s, text)
     if not parts or not parts[0].startswith("/"):
         return HELP
     cmd = parts[0][1:].split("@")[0].lower()
