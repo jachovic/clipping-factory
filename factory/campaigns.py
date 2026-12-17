@@ -104,22 +104,49 @@ def fmt_window(w: list[float | None] | None) -> str:
     return f"{f(w[0])}-{f(w[1]) if w[1] is not None else ''}"
 
 
+_MUST_LINE = re.compile(r"\b(always|must|required|mandatory|include|use the|add the|tag us)\b", re.I)
+_OPTIONAL_LINE = re.compile(r"\b(optional|suggest\w*|ideas?|examples?|e\.g\.|template\w*|bonus|for example)\b", re.I)
+
+
 def extract_rules(text: str) -> dict[str, Any]:
     """Best-effort rules from a brief's text. Only a suggestion: the owner confirms on the setup page."""
     t = text or ""
     out: dict[str, Any] = {"hashtags": [], "mentions": [], "disclosures": [], "min_s": None, "max_s": None}
-    for h in _HASHTAG.findall(t):
+    lines = t.splitlines() or [t]
+    # long brand guidelines list optional hashtags and caption *examples* too: when the brief says which tags are
+    # mandatory ("Always include: #X and #ad"), only those are required; optional/example lines never are
+    must = [ln for ln in lines if "#" in ln and _MUST_LINE.search(ln) and not _OPTIONAL_LINE.search(ln)]
+    pool, in_optional = [], False
+    for ln in lines:            # lines under an "EXAMPLES" / "CAPTION TEMPLATES" / "Optional:" heading don't count
+        s_ln = ln.strip()
+        if s_ln and (s_ln.endswith(":") or (len(s_ln) <= 60 and s_ln.upper() == s_ln and any(ch.isalpha() for ch in s_ln))):
+            in_optional = bool(_OPTIONAL_LINE.search(s_ln))
+            if not in_optional and "#" in s_ln:
+                pool.append(ln)
+            continue
+        if not in_optional and not _OPTIONAL_LINE.search(ln):
+            pool.append(ln)
+    pool = must or pool
+    for h in _HASHTAG.findall("\n".join(pool)):
         tag = "#" + h
         if tag.lower() in ("#ad", "#sponsored", "#partner", "#paidpartnership"):
             if tag not in out["disclosures"]:
                 out["disclosures"].append(tag)
         elif tag not in out["hashtags"]:
             out["hashtags"].append(tag)
-    out["mentions"] = list(dict.fromkeys("@" + m for m in _MENTION.findall(t)))[:5]
+    for h in _HASHTAG.findall(t):           # a disclosure anywhere in the brief is always required
+        tag = "#" + h
+        if tag.lower() in ("#ad", "#sponsored", "#paidpartnership") and tag not in out["disclosures"]:
+            out["disclosures"].append(tag)
+    out["mentions"] = list(dict.fromkeys("@" + m for m in _MENTION.findall("\n".join(pool))))[:5]
     low = t.lower()
-    m = re.search(rf"(\d{{1,3}})\s*(?:-|–|to)\s*(\d{{1,3}})\s*{_UNIT}\b", low)
-    if m:
-        out["min_s"], out["max_s"] = _secs(m.group(1), m.group(3)), _secs(m.group(2), m.group(3))
+    # video length: a range of at least 5 s ("0 to 2s HOOK" in a structure section is not the video length)
+    for m in re.finditer(rf"(\d{{1,3}})\s*(?:-|–|to)\s*(\d{{1,3}})\s*{_UNIT}\b", low):
+        lo_s, hi_s = _secs(m.group(1), m.group(3)), _secs(m.group(2), m.group(3))
+        line = low[low.rfind("\n", 0, m.start()) + 1: low.find("\n", m.end()) if "\n" in low[m.end():] else len(low)]
+        if hi_s >= 5 and lo_s < hi_s and not re.match(r"\s*\d{1,3}\s*(?:-|–|to)\s*\d", line[:12]):
+            out["min_s"], out["max_s"] = lo_s, hi_s
+            break
     m = re.search(rf"(?:under|less than|max(?:imum)?|no longer than|at most|up to|shorter than)\s*(\d{{1,3}})\s*{_UNIT}\b", low)
     if m and out["max_s"] is None:
         out["max_s"] = _secs(m.group(1), m.group(2))
@@ -135,12 +162,18 @@ def prefill_rules(c: Campaign) -> None:
     """Suggest rules from the brief until the owner confirms them (never overwrites confirmed rules)."""
     if c.brief_complete:
         return
-    r = extract_rules(c.description)
-    c.required_hashtags = c.required_hashtags or r["hashtags"]
-    c.required_tags = c.required_tags or r["mentions"]
-    c.required_disclosures = c.required_disclosures or r["disclosures"]
-    c.min_duration_s = c.min_duration_s or r["min_s"]
-    c.max_duration_s = c.max_duration_s or r["max_s"]
+    from .briefs import full_brief
+    r = extract_rules(full_brief(c))
+    prev = (c.raw or {}).get("auto_rules") or extract_rules(c.description)   # older installs: description-only
+    # a field still holding our previous suggestion (or empty) follows the newer, fuller brief;
+    # anything the owner typed in stays as it is
+    fields = {"required_hashtags": "hashtags", "required_tags": "mentions", "required_disclosures": "disclosures",
+              "min_duration_s": "min_s", "max_duration_s": "max_s"}
+    for attr, key in fields.items():
+        cur = getattr(c, attr)
+        if not cur or cur == prev.get(key):
+            setattr(c, attr, r[key] if r[key] not in (None, []) else cur)
+    c.raw = {**(c.raw or {}), "auto_rules": {k: r[k] for k in fields.values()}}
     if r.get("window") and not (c.raw or {}).get("source_window"):
         c.raw = {**(c.raw or {}), "source_window": r["window"]}
 
@@ -484,6 +517,8 @@ PRODUCIBLE_TYPES = {"clipping", "logo"} | REEL_TYPES
 
 
 def producible(c: Campaign) -> bool:
+    if ((c.raw or {}).get("requirements") or {}).get("face_on_camera"):
+        return False                       # the brand wants a real person on camera
     types = (c.raw or {}).get("content_types")
     return True if not types else bool(PRODUCIBLE_TYPES & set(types))
 

@@ -147,6 +147,27 @@ więcej wyświetleń. Jeśli coś pójdzie nie tak, klip i tak powstanie starym 
 - `CLIP_ENGINE=v1` w `.env` — stary silnik;
 - `CLIP_ENGINE=v2` — nowy silnik.
 
+## Pełne briefy kampanii (prawie nic nie musisz robić)
+Co 6 godzin, a od razu po wyborze nowej kampanii, fabryka czyta **cały publiczny brief**:
+- opis kampanii;
+- wytyczne marki;
+- wymagania, np. logo, link w bio, akceptacja opisu, oficjalny dźwięk, połączenie kont, „wymaga twarzy”;
+- oficjalny opis aplikacji ze sklepu (App Store / Google Play), jeśli brief do niego linkuje.
+
+Na tej podstawie fabryka sama:
+- ustawia wymagane hashtagi i długość klipu, biorąc tylko te oznaczone jako obowiązkowe, nie przykładowe;
+- pomija kampanie, w których marka chce prawdziwej twarzy;
+- pobiera logo marki, gdy jest wymagane (możesz je podmienić, wgrywając `logo.png`), a QC nie przepuści klipu
+  bez logo;
+- posty z obowiązkowym oficjalnym dźwiękiem przekazuje Tobie do ręcznej publikacji, bo dźwięk dodaje się tylko
+  w aplikacji;
+- przy wyborze kampanii wysyła Ci na Telegram listę rzeczy do zrobienia, np. „ustaw link w bio: …”.
+
+**Twoja jedyna rola:** część briefu (materiały, dodatkowe zasady) marketplace pokazuje tylko po zalogowaniu.
+Fabryka się nie loguje. Jeśli kampania ma takie materiały, w panelu **⚙ Konfiguracja** zobaczysz ⚠ przy
+kampanii. Skopiuj wtedy treść z panelu marketplace do pola **„Brief po zalogowaniu”** i kliknij **Zapisz brief**.
+Fabryka sama wyciągnie z niego zasady i fakty. Zasad, które sam wpisałeś, nie nadpisze.
+
 ## Rolki dla marek (kampanie „slideshows” / „faceless”)
 Fabryka robi teraz także kampanie, w których nie tnie się cudzego wideo, tylko tworzy krótkie rolki o produkcie
 marki: slajdy z napisem, lektorem i wezwaniem do działania. Takie kampanie płacą podobnie jak klipy, ok. $1,3–1,5

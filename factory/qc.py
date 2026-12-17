@@ -161,6 +161,12 @@ def run_qc(s: Session, clip: Clip, *, account_id: int | None = None) -> dict[str
         add("ends_on_sentence", bool(re.search(r"[.!?…]$", last)), 8, f"ends with '{last}'")
         add("moment_quality", (clip.moment_score or 0) >= 35, 10, f"moment score {clip.moment_score}")
 
+    if campaign is not None and ((campaign.raw or {}).get("requirements") or {}).get("logo_required"):
+        mb = clip.moment_breakdown or {}
+        has_logo = bool((mb.get("edit") or {}).get("logo") or (mb.get("reel") or {}).get("logo"))
+        add("brand_logo", has_logo, 100, "logo overlay" if has_logo else "campaign requires the brand logo",
+            mandatory=True)
+
     # --- rights & campaign compliance (mandatory)
     add("usage_rights_recorded", bool(src and src.rights), 100, (src.rights if src else "")[:120], mandatory=True)
     if campaign:

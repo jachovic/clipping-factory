@@ -191,3 +191,22 @@ def test_clipforge_overlays_campaign_logo(s, assets, tmp_path, monkeypatch):
                                                     "p": 0.9} for i in range(40)]}
     clip = production.produce_local(s, src, c, n=1)[0]
     assert clip.status == "rendered" and clip.engine == "clipforge" and clip.moment_breakdown["edit"]["logo"]
+
+
+def test_logo_required_is_enforced_by_qc(s, assets):
+    imgs, snd, logo = assets
+    c = _reel_campaign(s)
+    c.raw = {**c.raw, "requirements": {"logo_required": True}}
+    for f, kind in ((imgs[0], "image"), (snd, "sound")):
+        production.ingest_source(s, f, rights="Brand asset pack from the campaign brief (test)", campaign_id=c.id,
+                                 kind=kind)
+    s.commit()
+    pipeline.produce_reels(s, c.id, n=1)
+    no_logo = s.query(Clip).filter_by(campaign_id=c.id, engine="reels").one()
+    assert no_logo.status == "qc_rejected" and "brand_logo" in no_logo.qc_report["mandatory_failures"]
+    d = settings.data_dir / "inbox" / str(c.id)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "logo.png").write_bytes(logo.read_bytes())
+    pipeline.produce_reels(s, c.id, n=1)
+    with_logo = s.query(Clip).filter(Clip.campaign_id == c.id, Clip.id != no_logo.id).one()
+    assert with_logo.status == "qc_approved", with_logo.qc_report["mandatory_failures"]

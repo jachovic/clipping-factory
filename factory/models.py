@@ -54,6 +54,7 @@ class Campaign(Base):
     brand: Mapped[str] = mapped_column(String(256), default="")
     category: Mapped[str] = mapped_column(String(128), default="")
     description: Mapped[str] = mapped_column(Text, default="")
+    guidelines: Mapped[str] = mapped_column(Text, default="")   # full public brief (beyond the short description)
     payment_model: Mapped[str] = mapped_column(String(32), default="cpm")  # cpm|pool|fixed|unknown
     cpm_usd: Mapped[float | None] = mapped_column(Float, nullable=True)     # lower bound if a range
     cpm_max_usd: Mapped[float | None] = mapped_column(Float, nullable=True)

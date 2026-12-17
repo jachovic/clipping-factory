@@ -28,8 +28,11 @@ def restore_environ():
 
 @pytest.fixture(autouse=True)
 def fresh_db():
+    import shutil
+    from factory.config import settings
     Base.metadata.drop_all(engine)
     init_db()
+    shutil.rmtree(settings.data_dir / "inbox", ignore_errors=True)   # campaign ids restart at 1 in every test
     yield
 
 

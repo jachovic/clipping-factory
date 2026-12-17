@@ -253,3 +253,62 @@ CPM as clipping (BADANIE_RYNKU.md).
 - ClipForge logo.
 
 Full suite: 139 passed (SQLite); reels/engine/scale also pass on PostgreSQL.
+
+## Session 12 — full campaign briefs (`factory/briefs.py`)
+### What we found
+- Content Rewards' public description really is ~290 characters.
+- The brand guidelines live in a separate flight-data text row (`"guidelines": "$a9"` → row `a9:T<hex bytes>,…`).
+  They are public, up to several KB, for example the PlasticAi brief at 3.8k characters.
+- The structured requirement and rule flags were never parsed.
+- Reference docs and some rules are shown only to logged-in creators (`lockedReferences`). We do not log in.
+
+### Parser (content_rewards)
+- `resolve_text`: UTF-8 byte-exact text-row resolution.
+- `Campaign.guidelines` is a new column with an additive migration.
+- `normalize_requirements` covers:
+  - face_on_camera, logo_required, link_in_bio(+url), draft_caption_required;
+  - must_use_sound, keep_original_audio, no_reposts, oauth_required(+platforms), no_explicit, clear_speech.
+- `product_links` finds App Store / Google Play links.
+- Also parsed: `org_logo` (skips `$undefined`) and `locked_references`.
+
+### briefs.py
+- `full_brief`: description + guidelines + the owner-pasted `BRIEF.txt` + official store listings.
+- `store_listing`: Apple's public iTunes Lookup API, or the Google Play page meta description.
+- `ensure_logo`: when a logo is required, uses the brand's marketplace logo unless the owner uploaded `logo.png`.
+- `requirement_tasks`: Polish owner tasks, sent with the selection notification.
+- `needs_owner_publishing`: when the official sound is mandatory, publishing is manual because the sound can only be
+  added in the app.
+- `refresh_briefs`: new `briefs` job every 6 h, plus right after a campaign is selected; 25 per cycle; 3-day
+  freshness.
+
+### Effects elsewhere
+- `extract_rules` is section-aware:
+  - "Always include/must/required" lines win;
+  - optional, example and caption-template sections are ignored;
+  - the video length needs a range of at least 5 s, so "0 to 2s HOOK" is skipped.
+- `prefill_rules` follows the fuller brief while a field still holds our previous suggestion, and never overwrites
+  owner edits.
+- `producible` is False for face-on-camera campaigns.
+- QC adds a mandatory `brand_logo` check when a logo is required.
+- Reel facts come from guideline sections about the product (headings like THE APP IN ONE LINE / FEATURES), the
+  store description (subscription legalese removed) and the owner brief. Quotes and testimonials are never facts.
+- AI ranking and AI reel prompts use the full brief.
+- Dashboard:
+  - requirement badges;
+  - collapsible guidelines;
+  - a "Brief po zalogowaniu" box (`/brief/{id}`) that re-runs rules and queues reels.
+
+### Live check (12 real campaigns)
+Read in 8 s with 0 failures:
+- guidelines up to 2.8k characters;
+- requirements such as SEGA's logo, DreamyShorts' link in bio, and OAuth;
+- the owner task lists.
+
+Store listings and brand-logo downloads could not be checked from this cloud container (hosts not allowlisted).
+They are covered by mocked tests and work on the owner's PC.
+
+### Tests
+- `tests/test_briefs.py`: 8 tests.
+- QC logo test in `tests/test_reels.py`.
+- conftest now clears the inbox between tests.
+- Full suite: 148 passed.

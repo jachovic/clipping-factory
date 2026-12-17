@@ -38,6 +38,57 @@ def iter_objects(text: str, marker: str) -> Iterator[dict[str, Any]]:
             i += len(marker)
 
 
+def resolve_text(text: str, value: str | None) -> str:
+    """Resolve a flight-data reference like "$a9" to its text row (`a9:T<hex byte length>,<text>`);
+    plain strings are returned as they are."""
+    if not value:
+        return ""
+    if not re.fullmatch(r"\$[0-9a-f]+", value):
+        return value
+    m = re.search(rf"(?:^|\n|\}}|\]){re.escape(value[1:])}:T([0-9a-f]+),", text)
+    if not m:
+        return ""
+    raw = text[m.end():].encode("utf-8")[: int(m.group(1), 16)]
+    return raw.decode("utf-8", errors="ignore")
+
+
+def normalize_requirements(req: dict[str, Any], rules: dict[str, Any]) -> dict[str, Any]:
+    """The campaign's structured checkboxes, in our own vocabulary (only the ones that are switched on)."""
+    rules = rules or {}
+    out = {
+        "face_on_camera": bool(req.get("faceOnCamera") or rules.get("faceOnCamera")),
+        "logo_required": bool(req.get("brandLogo") or (rules.get("branding") or {}).get("logoRequired")),
+        "link_in_bio": bool(req.get("linkInBio")),
+        "draft_caption_required": bool(req.get("draftCaptionRequired")),
+        "must_use_sound": bool((rules.get("sound") or {}).get("mustUseProvided")),
+        "keep_original_audio": bool((rules.get("sound") or {}).get("keepOriginalAudio")),
+        "no_reposts": bool(req.get("noRepostedContent")),
+        "oauth_required": bool(req.get("oauthRequired")),
+        "no_explicit": bool((rules.get("content") or {}).get("noExplicit")),
+        "clear_speech": bool((rules.get("audio") or {}).get("clearSpeech")),
+    }
+    out = {k: v for k, v in out.items() if v}
+    if req.get("linkInBioUrl"):
+        out["link_in_bio_url"] = req["linkInBioUrl"]
+    if req.get("oauthPlatforms"):
+        out["oauth_platforms"] = list(req["oauthPlatforms"])
+    return out
+
+
+_STORE = re.compile(r"https://(?:apps\.apple\.com/[^\s\"'<>)]*?/?(?:app/)?(?:[\w-]+/)?id\d+|"
+                    r"play\.google\.com/store/apps/details\?id=[\w.]+)")
+
+
+def product_links(text: str) -> list[str]:
+    """Official app-store pages mentioned in the brief (product facts come from these)."""
+    out = []
+    for m in _STORE.finditer(text or ""):
+        u = m.group(0)
+        if "redeem" not in u and u not in out:
+            out.append(u)
+    return out
+
+
 def _clean(label: str | None) -> str:
     return (label or "").replace("$$", "$").replace("⁦", "").replace("⁩", "")
 
@@ -80,7 +131,19 @@ def parse_detail(html: str, c: CampaignData) -> CampaignData:
         if st and st != "active":
             c.status = "closed" if st in ("completed", "ended", "canceled", "cancelled", "paused") else st
         conf = obj.get("configuration") or {}
-        types = [t.get("id") for t in ((conf.get("content") or {}).get("contentTypes") or []) if t.get("id")]
+        content = conf.get("content") or {}
+        guide = resolve_text(text, content.get("guidelines")).strip()
+        if guide:
+            c.guidelines = guide[:20000]
+            c.source_links = list(dict.fromkeys(c.source_links + extract_links(guide)))
+        reqs = normalize_requirements(conf.get("requirement") or {}, conf.get("rules") or {})
+        c.raw["requirements"] = reqs
+        logo = (obj.get("organization") or {}).get("logoUrl")
+        if isinstance(logo, str) and logo.startswith("https://"):     # "$undefined" when the brand has none
+            c.raw["org_logo"] = logo
+        c.raw["product_links"] = product_links(" ".join([c.description, guide, reqs.get("link_in_bio_url", "")]))
+        c.raw["locked_references"] = obj.get("lockedReferences") or 0
+        types = [t.get("id") for t in (content.get("contentTypes") or []) if t.get("id")]
         if types:
             c.raw["content_types"] = types
         base = conf.get("payoutModel") or []

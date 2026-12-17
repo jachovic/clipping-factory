@@ -115,6 +115,10 @@ def h_select(s: Session, job: Job) -> dict:
         picked.append(row)
         (INBOX / str(row.id)).mkdir(parents=True, exist_ok=True)
         audit(s, "manager", "campaign_selected", "campaign", row.id, score=row.score)
+        from .briefs import requirement_tasks
+        row.raw = {**(row.raw or {}), "brief_fetched_at": None}        # read its full brief right away
+        enqueue(s, "briefs", {}, dedupe_key=f"briefs:selected:{row.id}")
+        tasks = requirement_tasks(row)
         notify(s, "new_campaign", f"Selected campaign {row.id}: {row.name} ({row.marketplace}, {camp.fmt_rate(row)}).\n"
                                   f"1) Join it: {row.url}\n"
                                   + (f"Footage named in the brief: {', '.join(row.source_links[:5])}\n" if row.source_links else "")
@@ -122,7 +126,8 @@ def h_select(s: Session, job: Job) -> dict:
                                      "(opcjonalnie logo.png, dźwięk kampanii .mp3 i FAKTY.txt z faktami o produkcie)."
                                      if camp.reel_mode(row) == "reels" else
                                      f"2) Put the official source video(s) from its brief into "
-                                     f"data/inbox/{row.id}/ (or /source {row.id} <direct-url>)."))
+                                     f"data/inbox/{row.id}/ (or /source {row.id} <direct-url>).")
+                                  + ("".join(f"\n{k}) {x}" for k, x in enumerate(tasks, 3)) if tasks else ""))
     return {"selected": [c.id for c in picked], "retired": retired, "capacity": capacity}
 
 
@@ -675,6 +680,16 @@ def h_double_down(s: Session, job: Job) -> dict:
 
 
 HANDLERS["double_down"] = h_double_down
+
+
+def h_briefs(s: Session, job: Job) -> dict:
+    """Full public briefs, store listings and brand logos for the campaigns that matter."""
+    from .briefs import refresh_briefs
+    return refresh_briefs(s)
+
+
+HANDLERS["briefs"] = h_briefs
+SCHEDULE["briefs"] = 360
 
 from .scale import h_selftest  # noqa: E402
 

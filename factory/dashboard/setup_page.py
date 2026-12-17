@@ -85,7 +85,35 @@ def _rules_row(c) -> str:
             f"<input name=window value='{_esc(fmt_window((c.raw or {}).get('source_window')))}' "
             f"placeholder='fragment: np. 2:56:29-' size=14 title='Dozwolony fragment materiału (od-do); puste = cały'>"
             f"<label><input type=checkbox name=rules_ok value=1 {'checked' if c.brief_complete else ''}> Przeczytałem zasady</label>"
-            f"<button>Zapisz zasady</button></form></td></tr>")
+            f"<button>Zapisz zasady</button></form>"
+            + _brief_block(c) + "</td></tr>")
+
+
+REQ_LABELS = {"face_on_camera": "🙂 wymaga twarzy (pomijamy)", "logo_required": "🏷 logo marki",
+              "link_in_bio": "🔗 link w bio", "draft_caption_required": "📝 marka zatwierdza opis",
+              "must_use_sound": "🎵 oficjalny dźwięk (ręczna publikacja)", "oauth_required": "🔑 połącz konta z marketplace",
+              "no_reposts": "♻ bez repostów", "no_explicit": "🚫 bez treści dla dorosłych",
+              "keep_original_audio": "🔊 zachowaj oryginalny dźwięk"}
+
+
+def _brief_block(c) -> str:
+    """Requirements as badges, the public guidelines (collapsed) and a box for the logged-in part of the brief."""
+    from ..briefs import owner_brief, requirements
+    req = requirements(c)
+    badges = " ".join(f"<span class=note style='border:1px solid var(--line,#ccc);border-radius:9px;padding:0 6px'>"
+                      f"{REQ_LABELS[k]}</span>" for k in REQ_LABELS if req.get(k))
+    guide = (f"<details><summary class=note>Wytyczne marki ({len(c.guidelines)} znaków)</summary>"
+             f"<pre style='white-space:pre-wrap;max-height:260px;overflow:auto'>{_esc(c.guidelines)}</pre></details>"
+             if c.guidelines else "")
+    have = owner_brief(c)
+    locked = (c.raw or {}).get("locked_references")
+    hint = ("✅ brief po zalogowaniu zapisany" if have else
+            f"⚠ {locked} materiał(y) widoczne tylko po zalogowaniu — wklej treść briefu tutaj" if locked else
+            "opcjonalnie: wklej pełny brief z panelu marketplace")
+    return (f"<div style='margin-top:6px'>{badges}</div>{guide}"
+            f"<form method=post action='/brief/{c.id}' style='margin-top:4px'>"
+            f"<textarea name=brief rows=2 cols=60 placeholder='Brief po zalogowaniu (zasady, materiały, fakty)'></textarea>"
+            f" <button>Zapisz brief</button> <span class=note>{hint}</span></form>")
 
 
 def render(msg: str = "") -> str:
@@ -255,6 +283,31 @@ def telegram_detect(_: None = Depends(_auth_dep())):
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aac", ".ogg"}
+
+
+@router.post("/brief/{campaign_id}")
+async def brief(campaign_id: int, request: Request, _: None = Depends(_auth_dep())):
+    """The part of the brief only visible after login, pasted by the owner: rules + facts are re-read from it."""
+    from ..campaigns import prefill_rules, reel_mode
+    from ..models import Campaign
+    from ..ops import enqueue
+    text = str((await request.form()).get("brief", "")).strip()
+    if len(text) < 20:
+        return RedirectResponse("/s/setup?msg=Wklej treść briefu (co najmniej jedno zdanie).", status_code=303)
+    d = settings.data_dir / "inbox" / str(campaign_id)
+    d.mkdir(parents=True, exist_ok=True)
+    with (d / "BRIEF.txt").open("a", encoding="utf-8") as out:
+        out.write(text[:30000] + "\n\n")
+    with session() as s:
+        c = s.get(Campaign, campaign_id)
+        if c is None:
+            return RedirectResponse("/s/setup?msg=Nie ma takiej kampanii.", status_code=303)
+        prefill_rules(c)
+        audit(s, "owner", "brief_pasted", "campaign", campaign_id, chars=len(text))
+        if reel_mode(c):
+            enqueue(s, "produce_reel", {"campaign_id": campaign_id, "n": 3},
+                    dedupe_key=f"reel:brief:{campaign_id}:{len(text)}")
+    return RedirectResponse("/s/setup?msg=Zapisano brief — zasady i fakty zaktualizowane.", status_code=303)
 
 
 @router.post("/facts/{campaign_id}")

@@ -255,6 +255,13 @@ def owner_publishes(sub: Submission, acc: SocialAccount | None) -> bool:
         return False
     if sub.publish_confirmation == HANDED_TO_OWNER or acc is None:
         return True
+    from sqlalchemy.orm import object_session
+    sess = object_session(sub)
+    c = sess.get(Campaign, sub.campaign_id) if sess is not None and sub.campaign_id else None
+    if c is not None:
+        from .briefs import needs_owner_publishing
+        if needs_owner_publishing(c):
+            return True                 # the official sound can only be added in the app
     from .autopublish import auto_capable
     return not (acc.publish_method == "api" and auto_capable(acc))
 
@@ -423,8 +430,9 @@ def publish(s: Session, submission_id: int) -> dict[str, Any]:
                          {"campaign": c.name, "url": c.url,
                           "why": "Some campaign rules are only visible after login. Read them, then approve."})
         raise RetryLater("awaiting approval: campaign rules not fully visible", dt.timedelta(hours=1))
-    pub = get_publisher(a)
+    from .briefs import needs_owner_publishing
     from .publishing import ManualPublisher, PublishResult
+    pub = ManualPublisher() if needs_owner_publishing(c) else get_publisher(a)   # official sound: in-app only
     if a.platform == "youtube" and not isinstance(pub, ManualPublisher) and not youtube_api_slot(s, sub):
         res = PublishResult(ok=False, error=f"dzienny limit YouTube API ({youtube_daily_uploads()} uploadów/dobę "
                                             "na projekt Google) zarezerwowany dla cenniejszych klipów — wniosek o "

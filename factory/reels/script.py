@@ -11,7 +11,7 @@ from typing import Any
 _RULE_LINE = re.compile(
     r"\b(post|posts|posting|submit|submission|clip|clips|clipping|creator|creators|payout|paid|pay|cpm|budget|"
     r"views?|hashtag|tag|caption|discord|join|must|don't|do not|requirement|rules?|allowed|brief|campaign|"
-    r"tiktok|instagram|youtube|shorts|reels|upload)\b", re.I)
+    r"tiktok|instagram|youtube|shorts|reels|upload|footage|provided|assets?|materials?|google drive|dropbox)\b", re.I)
 _URL = re.compile(r"https?://\S+|www\.\S+")
 _HANDLE = re.compile(r"@([A-Za-z0-9_.]{2,30})")
 _FIRST_PERSON_CLAIM = re.compile(
@@ -60,7 +60,8 @@ def product_name(c: Any) -> str:
 
 _INSTRUCTION_START = re.compile(
     r"^(make|show|create|cut|post|use|put|get|hook|reveal|reveals|we|new accounts|no follower|film|record|add|"
-    r"include|mention|tag|avoid|keep|focus|feature|edit|promote|flood|every|all content|you)\b", re.I)
+    r"include|mention|tag|avoid|keep|focus|feature|edit|promote|flood|every|all content|you|build|drive|help|"
+    r"make sure|remember|try|grab|go|let|please|note)\b", re.I)
 
 
 def facts_from_brief(description: str, limit: int = 8) -> list[str]:
@@ -96,6 +97,44 @@ def _short(sentence: str, words: int = 14) -> str:
 FORMATS = ("listicle", "did_you_know", "problem_solution")
 
 
+_FACT_HEADING = re.compile(r"\b(app|product|about|what (?:it|is)|features?|benefits?|one line|remember|key|usp|"
+                           r"why|overview|description|offer)\b", re.I)
+_SKIP_HEADING = re.compile(r"\b(format|structure|film|hook|do'?s|don'?t|rules?|requirements?|payment|payout|"
+                           r"submit|caption|hashtag|access|code|who we|audience|example|script)\b", re.I)
+_STORE_NOISE = re.compile(r"\b(subscription|subscribe|terms|privacy|payment|charged|renew|trial|itunes|account "
+                          r"settings|contact us|support@|download now|eula)\b", re.I)
+
+
+def _is_heading(line: str) -> bool:
+    letters = [ch for ch in line if ch.isalpha()]
+    return 3 <= len(line) <= 60 and bool(letters) and (
+        sum(ch.isupper() for ch in letters) / len(letters) > 0.8 or line.endswith(":"))
+
+
+def facts_from_guidelines(text: str, limit: int = 8) -> list[str]:
+    """Product sentences from the brand guidelines: only sections whose heading is about the product
+    (e.g. THE APP IN ONE LINE, KEY FEATURES), never the formats/hooks/rules sections."""
+    if not text:
+        return []
+    sections: list[tuple[str, list[str]]] = [("", [])]
+    for line in text.splitlines():
+        ln = line.strip()
+        if _is_heading(ln):
+            sections.append((ln, []))
+        elif ln:
+            sections[-1][1].append(ln)
+    out: list[str] = []
+    for head, lines in sections:
+        if not head or _SKIP_HEADING.search(head) or not _FACT_HEADING.search(head):
+            continue
+        out += facts_from_brief("\n".join(lines), limit=limit)
+    return out[:limit]
+
+
+def _store_clean(text: str) -> str:
+    return "\n".join(ln for ln in (text or "").splitlines() if not _STORE_NOISE.search(ln))
+
+
 def campaign_facts(c: Any) -> list[str]:
     """Facts the owner pasted from the brand's asset pack (data/inbox/<id>/FAKTY.txt, one per line) come first,
     then product sentences from the brief."""
@@ -106,8 +145,20 @@ def campaign_facts(c: Any) -> list[str]:
         if f.exists():
             owner += [ln.strip(" -•*\t") for ln in f.read_text(encoding="utf-8", errors="ignore").splitlines()
                       if len(ln.strip()) >= 8 and not ln.strip().startswith("#")]
+    sources = facts_from_brief(c.description or "")
+    sources += facts_from_guidelines(getattr(c, "guidelines", "") or "")
+    raw = getattr(c, "raw", None) or {}
+    for item in raw.get("store_listing") or []:          # the brand's own store description
+        sources += facts_from_brief(_store_clean(item.get("description", "")), limit=6)
+    try:
+        from ..briefs import owner_brief
+        sources += facts_from_guidelines(owner_brief(c)) if hasattr(c, "marketplace") else []
+    except Exception:  # noqa: BLE001
+        pass
     seen, out = set(), []
-    for x in owner + facts_from_brief(c.description or ""):
+    for x in owner + sources:
+        if _FIRST_PERSON_CLAIM.search(x) or _HYPE.search(x) or x.startswith(('"', "“")):
+            continue                     # quotes and testimonials are not product facts
         x = x if x.endswith((".", "!", "?")) else x + "."
         if x.lower() not in seen:
             seen.add(x.lower())
@@ -195,7 +246,8 @@ def ai_scripts(s: Any, c: Any, n: int, client: Any = None) -> list[ReelScript]:
         audit(s, "reels", "ai_skipped_spend_limit", level="warning", reason=str(e))
         return []
     facts = "\n".join(f"- {f}" for f in campaign_facts(c)[:30])
-    prompt = (f"Brand/product: {product_name(c)}\nCampaign: {c.name}\nBrief:\n{(c.description or '')[:4000]}\n\n"
+    from ..briefs import full_brief
+    prompt = (f"Brand/product: {product_name(c)}\nCampaign: {c.name}\nBrief:\n{full_brief(c, 8000)}\n\n"
               f"Verified product facts:\n{facts or '(none beyond the brief)'}\n\n"
               f"Write {n} different scripts, each in a different format (e.g. listicle, did-you-know, "
               f"problem-solution, myth-vs-fact).")

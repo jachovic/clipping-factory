@@ -24,6 +24,7 @@ class CampaignData:
     brand: str = ""
     category: str = ""
     description: str = ""
+    guidelines: str = ""                                    # full public brief text, when the site has one
     payment_model: str = "cpm"
     cpm_usd: float | None = None
     cpm_max_usd: float | None = None

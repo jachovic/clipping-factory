@@ -60,11 +60,19 @@ def enabled() -> bool:
     return secret_present("ANTHROPIC_API_KEY")
 
 
+def _brief(campaign: Campaign) -> str:
+    try:
+        from .briefs import full_brief
+        return full_brief(campaign, 6000)
+    except Exception:  # noqa: BLE001
+        return (campaign.description or "")[:3000]
+
+
 def build_prompt(campaign: Campaign | None, candidates: list[Any]) -> str:
     brief = ""
     if campaign is not None:
         brief = (f"Campaign: {campaign.name}\nBrand: {campaign.brand}\nCategory: {campaign.category}\n"
-                 f"Brief:\n{(campaign.description or '')[:3000]}\n\n")
+                 f"Brief:\n{_brief(campaign)}\n\n")
     parts = [brief + "Candidates:"]
     for i, m in enumerate(candidates):
         parts.append(f"<excerpt id={i} duration={m.end - m.start:.0f}s>\n{m.text}\n</excerpt>")
