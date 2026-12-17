@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import settings
@@ -204,7 +205,8 @@ DURATION_PREFS = {"<20s": (10, 22), "20-35s": (18, 37), "35-50s": (33, 52), "50s
 
 
 def detect_moments(src: SourceAsset, campaign: Campaign | None, n: int = 3, min_len: float = 15,
-                   max_len: float = 59, prefs: dict[str, str] | None = None) -> list[Moment]:
+                   max_len: float = 59, prefs: dict[str, str] | None = None,
+                   exclude: list[tuple[float, float]] | None = None) -> list[Moment]:
     words = src.transcript.get("words") or []
     if not words:
         return []
@@ -242,6 +244,8 @@ def detect_moments(src: SourceAsset, campaign: Campaign | None, n: int = 3, min_
     for m in cands:  # non-overlapping greedy pick
         if m.score <= 0:
             continue
+        if any(m.start < e and m.end > b for b, e in exclude or []):
+            continue                                     # already clipped from this source in an earlier round
         if all(m.end <= c.start or m.start >= c.end for c in chosen):
             chosen.append(m)
         if len(chosen) >= n:
@@ -396,16 +400,19 @@ def learned_prefs(s: Session) -> dict[str, str]:
 
 
 def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: int = 2,
-                  variant: str = "v1", style: dict[str, Any] | None = None) -> list[Clip]:
+                  variant: str = "v1", style: dict[str, Any] | None = None, skip_used: bool = True) -> list[Clip]:
     transcribe(s, src, language=(campaign.language if campaign and campaign.language else None),
                window=(campaign.raw or {}).get("source_window") if campaign else None)
     s.commit()
     from . import ai_rank
+    used = [(a, b) for a, b in s.execute(select(Clip.start_s, Clip.end_s).where(
+        Clip.source_id == src.id, Clip.status != "failed", Clip.start_s.is_not(None),
+        Clip.end_s.is_not(None)))] if skip_used else []
     if ai_rank.enabled():
-        candidates = detect_moments(src, campaign, n=ai_rank.MAX_CANDIDATES, prefs=learned_prefs(s))
+        candidates = detect_moments(src, campaign, n=ai_rank.MAX_CANDIDATES, prefs=learned_prefs(s), exclude=used)
         moments = ai_rank.rerank(s, campaign, candidates, n)
     else:
-        moments = detect_moments(src, campaign, n=n, prefs=learned_prefs(s))
+        moments = detect_moments(src, campaign, n=n, prefs=learned_prefs(s), exclude=used)
     clips = []
     for idx, m in enumerate(moments, 1):
         clip = Clip(campaign_id=campaign.id if campaign else None, source_id=src.id, engine="local",

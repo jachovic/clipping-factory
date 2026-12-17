@@ -64,12 +64,14 @@ def crayo_allowed(s: Session, clips_wanted: int, campaign: Campaign | None = Non
     return True, ""
 
 
-def produce(s: Session, campaign_id: int, source_id: int, n: int = 2) -> dict[str, Any]:
+def produce(s: Session, campaign_id: int, source_id: int, n: int = 2, local_only: bool = False) -> dict[str, Any]:
     c = s.get(Campaign, campaign_id)
     src = s.get(SourceAsset, source_id)
     if c.status != "active":
         return {"skipped": f"campaign {c.status}"}
     ok, why = crayo_allowed(s, n, c)
+    if local_only:      # follow-up rounds must skip already-clipped moments, which only the local engine can do
+        ok, why = False, "follow-up round from a used source"
     if ok:
         try:
             clips = produce_crayo(s, c, src, n=max(2, min(n, settings.crayo_test_clip_cap)))

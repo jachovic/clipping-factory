@@ -122,3 +122,5 @@ Crayo API calls · Telegram live messages · Whop bounties · YouTube upload · 
 - Budget runway: remaining budget is recorded on every crawl, and the burn rate gives days until the budget runs out.
   - Expected value per post and campaign scores are multiplied by the share of a new post's views that will still be paid (view half-life 2.5 days).
   - Campaigns about to run dry stop attracting production.
+- Double down on winners: sources whose clips get >= 2x their accounts' usual views (median, posts >= 48 h old) get up to 3 more 2-clip rounds while the campaign still pays.
+  - Rounds run on the local engine. Moments already clipped from a source are excluded, so follow-up rounds never duplicate.

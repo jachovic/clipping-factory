@@ -228,7 +228,7 @@ def h_produce(s: Session, job: Job) -> dict:
                                        "Opublikuj najcenniejsze (Do zrobienia) — produkcja ruszy sama.")
         raise RetryLater("publish backlog full", dt.timedelta(hours=2))
     p = job.payload
-    return pipeline.produce(s, p["campaign_id"], p["source_id"], p.get("n", 2))
+    return pipeline.produce(s, p["campaign_id"], p["source_id"], p.get("n", 2), local_only=p.get("local", False))
 
 
 def expire_stale_posts(s: Session, days: int = 5) -> int:
@@ -537,6 +537,64 @@ def h_detect_posts(s: Session, job: Job) -> dict:
 
 
 HANDLERS["detect_posts"] = h_detect_posts
+
+DOUBLE_DOWN_RATIO = 2.0     # source's posts beat their accounts' usual views by 2x
+DOUBLE_DOWN_MAX_ROUNDS = 3
+
+
+def winning_sources(s: Session, min_posts: int = 2) -> list[tuple[SourceAsset, float]]:
+    """Sources whose clips clearly outperform: median of (log views - the account's own median log views) over
+    posts at least 48 h old. Relative to each account, so a big account alone does not make a source 'win'."""
+    import math
+    from statistics import median
+    rows = s.execute(select(Submission.account_id, Submission.views, Clip.source_id).join(
+        Clip, Clip.id == Submission.clip_id).where(
+        Submission.views.is_not(None), Submission.published_at <= now() - dt.timedelta(hours=48),
+        Submission.published_at >= now() - dt.timedelta(days=45))).all()
+    by_acc: dict[int, list[float]] = {}
+    for acc, v, _ in rows:
+        by_acc.setdefault(acc, []).append(math.log1p(v))
+    base = {k: median(v) for k, v in by_acc.items() if len(v) >= 3}
+    by_src: dict[int, list[float]] = {}
+    for acc, v, src in rows:
+        if acc in base and src is not None:
+            by_src.setdefault(src, []).append(math.log1p(v) - base[acc])
+    out = []
+    for src_id, diffs in by_src.items():
+        if len(diffs) >= min_posts:
+            lift = math.exp(median(diffs))
+            if lift >= DOUBLE_DOWN_RATIO:
+                src = s.get(SourceAsset, src_id)
+                if src is not None:
+                    out.append((src, lift))
+    return sorted(out, key=lambda x: x[1], reverse=True)
+
+
+def h_double_down(s: Session, job: Job) -> dict:
+    """More clips from sources that are proven winners, while their campaign still pays."""
+    from .campaigns import payable_share
+    from .ops import get_flag, set_flag
+    queued = []
+    for src, lift in winning_sources(s):
+        c = s.get(Campaign, src.campaign_id) if src.campaign_id else None
+        if c is None or c.status != "active" or not c.selected or payable_share(c) < 0.5:
+            continue
+        rounds = int(get_flag(s, f"dd_rounds:{src.id}", "0") or 0)
+        if rounds >= DOUBLE_DOWN_MAX_ROUNDS:
+            continue
+        if enqueue(s, "produce_clip", {"campaign_id": c.id, "source_id": src.id, "n": 2, "local": True},
+                   dedupe_key=f"produce:{c.id}:{src.id}:dd{rounds + 1}"):
+            set_flag(s, f"dd_rounds:{src.id}", str(rounds + 1))
+            queued.append(src.id)
+            audit(s, "manager", "double_down", "source", src.id, lift=round(lift, 2), round=rounds + 1)
+    if queued:
+        notify(s, "double_down", f"Zwycięskie materiały ({len(queued)}): ich klipy mają ≥{DOUBLE_DOWN_RATIO:.0f}× "
+                                 "więcej wyświetleń niż zwykle — robię z nich kolejne klipy.")
+    return {"queued": queued}
+
+
+HANDLERS["double_down"] = h_double_down
+SCHEDULE["double_down"] = 720
 SCHEDULE["detect_posts"] = 30
 SCHEDULE["account_sync"] = 1440
 SCHEDULE["token_refresh"] = 1440

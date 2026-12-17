@@ -105,3 +105,52 @@ def test_budget_observations_recorded_on_crawl(s):
     assert [v for _, v in c.raw["budget_obs"]] == [9000.0, 8000.0]
     c, _ = camp.upsert_campaign(s, _cd(external_id="rb", budget_available_usd=8000))
     assert len(c.raw["budget_obs"]) == 2                     # unchanged within 6 h: not repeated
+
+
+def test_double_down_on_winning_sources(s, monkeypatch):
+    from factory import manager
+    from factory.models import Clip, Job, SourceAsset
+    from tests.test_core import _published_setup
+    c, clip = _published_setup(s)
+    c.status, c.selected = "active", True
+    win = s.get(SourceAsset, clip.source_id)
+    other = SourceAsset(campaign_id=c.id, path="/tmp/o.mp4", rights="brief")
+    s.add(other); s.flush()
+    accs = s.query(SocialAccount).filter(SocialAccount.platform == "tiktok").limit(2).all()
+    old = accounts.now() - dt.timedelta(days=4)
+    i = 0
+    for a in accs:
+        for src, views in [(other, 1000), (other, 1200), (other, 900), (win, 9000)]:
+            k = Clip(campaign_id=c.id, source_id=src.id, status="published", path=f"/tmp/k{i}.mp4")
+            s.add(k); s.flush()
+            s.add(Submission(campaign_id=c.id, marketplace=c.marketplace, clip_id=k.id, account_id=a.id,
+                             platform=a.platform, status="published", published_at=old, views=views,
+                             published_url=f"https://www.tiktok.com/@a/video/{i}"))
+            i += 1
+    s.flush()
+    winners = manager.winning_sources(s)
+    assert [w.id for w, _ in winners] == [win.id]
+    out = manager.h_double_down(s, None)
+    assert out["queued"] == [win.id]
+    job = s.query(Job).filter(Job.kind == "produce_clip").one()
+    assert job.payload["source_id"] == win.id
+    for _ in range(5):
+        manager.h_double_down(s, None)
+    assert s.query(Job).filter(Job.kind == "produce_clip").count() == manager.DOUBLE_DOWN_MAX_ROUNDS
+
+
+def test_next_round_skips_already_clipped_moments():
+    from factory.production import detect_moments
+    from factory.models import SourceAsset
+    words = []
+    t = 0.0
+    for sent in range(40):
+        for w in ["this", "is", "an", "amazing", "moment", "you", "will", "not", "believe."]:
+            words.append({"w": w, "s": t, "e": t + 0.4, "p": 0.9})
+            t += 0.5
+    src = SourceAsset(path="/x", rights="r", duration_s=t, transcript={"words": words, "language": "en"})
+    first = detect_moments(src, None, n=2)
+    assert first
+    used = [(m.start, m.end) for m in first]
+    second = detect_moments(src, None, n=2, exclude=used)
+    assert second and all(m.end <= a or m.start >= b for m in second for a, b in used)
