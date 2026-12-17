@@ -50,6 +50,14 @@ SECTIONS = [("start", "🚀 Start"), ("setup", "⚙ Konfiguracja"), ("data", "�
 LOOPBACK = ("127.0.0.1", "::1", "testclient")
 
 
+
+def _edit_label(c) -> str:  # noqa: ANN001
+    """ClipForge edit summary, e.g. '9 shots, -6.5 s, crop'."""
+    e = (c.moment_breakdown or {}).get("edit") or {}
+    if not e:
+        return ""
+    return f"{e.get('shots', 1)} shots, -{e.get('cut_s', 0):.1f} s, {e.get('framing', '')}"
+
 def auth(request: Request) -> None:
     """On the owner's own PC (loopback) no token is needed. From anywhere else DASHBOARD_TOKEN is required.
     (Cross-site POSTs are blocked by same_origin_posts; other sites cannot read these pages.)"""
@@ -170,9 +178,10 @@ def build(section: str, msg: str = "") -> dict[str, Any]:
                                      len(x.transcript.get("words", []))] for x in s.scalars(select(SourceAsset))]))
         elif section in ("factory", "qc"):
             clips = list(s.scalars(select(Clip).order_by(Clip.id.desc()).limit(100)))
-            ctx["tables"].append(T("Clips", ["#", "Campaign", "Engine", "Range", "Moment", "QC", "Decision", "Status",
-                                             "Hook", "Failed checks", "Preview"],
-                                   [[c.id, c.campaign_id, c.engine, f"{c.start_s:.0f}-{c.end_s:.0f}s", c.moment_score,
+            ctx["tables"].append(T("Clips", ["#", "Campaign", "Engine", "Range", "Edit", "Moment", "QC", "Decision",
+                                             "Status", "Hook", "Failed checks", "Preview"],
+                                   [[c.id, c.campaign_id, c.engine, f"{c.start_s:.0f}-{c.end_s:.0f}s", _edit_label(c),
+                                     c.moment_score,
                                      c.qc_score, (c.qc_report or {}).get("decision"), c.status, c.hook[:60],
                                      ", ".join(x["check"] for x in (c.qc_report or {}).get("checks", []) if not x["ok"]),
                                      f"clip:{c.id}" if c.path else ""] for c in clips]))

@@ -44,6 +44,30 @@ def _word(x: dict[str, Any], active: bool) -> str:
     return t
 
 
+def hook_lines(text: str, max_line: int = 22) -> tuple[str, int]:
+    """Balanced line breaks (ASS \\N) for the title hook, plus a font size that keeps it to <= 3 lines."""
+    words = _esc(text.upper()).split()
+    total = len(" ".join(words))
+    size, per_line = 64, max_line
+    if total > 2 * max_line:                 # smaller font fits ~26 chars per line, at most 3 lines
+        size, per_line = 54, int(max_line * 64 / 54)
+        while len(words) > 1 and len(" ".join(words)) > 3 * per_line:
+            words = words[:-1]
+        if len(" ".join(words)) < total:
+            words[-1] = words[-1].rstrip(",.;:") + "…"
+        total = len(" ".join(words))
+    n_lines = max(1, min(3, -(-total // per_line)))
+    target = total / n_lines
+    lines, cur = [], []
+    for w in words:
+        if cur and len(lines) < n_lines - 1 and len(" ".join(cur + [w])) > target + 3:
+            lines.append(" ".join(cur))
+            cur = []
+        cur.append(w)
+    lines.append(" ".join(cur))
+    return "\\N".join(lines), size
+
+
 def build_ass_v2(words: list[dict[str, Any]], duration: float, hook: str | None, style: dict[str, Any] | None = None
                  ) -> str:
     """`words` are already on the clip timeline (0 = first frame)."""
@@ -61,8 +85,9 @@ def build_ass_v2(words: list[dict[str, Any]], duration: float, hook: str | None,
     lines = []
     if hook:
         hook_end = min(3.0, max(1.5, duration * 0.4))
+        text, size = hook_lines(hook)
         lines.append(f"Dialogue: 3,{_ass_time(0)},{_ass_time(hook_end)},Hook,,0,0,0,,"
-                     f"{{\\fad(80,250)\\fscx70\\fscy70\\t(0,140,\\fscx100\\fscy100)}}{_esc(hook.upper())}")
+                     f"{{\\fs{size}\\fad(80,250)\\fscx70\\fscy70\\t(0,140,\\fscx100\\fscy100)}}{text}")
     groups = group_words(words, style.get("words_per_caption", 3))
     for gi, g in enumerate(groups):
         nxt = groups[gi + 1][0]["s"] if gi + 1 < len(groups) else None

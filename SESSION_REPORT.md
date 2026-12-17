@@ -162,3 +162,23 @@ Integration:
 
 Tests: `tests/test_engine.py` (9 tests: cuts, min duration, retiming, captions, framing incl. 2-person fallback,
 full render, routing, produce + fallback).
+
+### Session 10b — ClipForge refinements
+- **Virtual camera operator** (`framing.py` rewritten):
+  - one FFmpeg pass samples the window at 2 fps (`CLIP_FACE_FPS`);
+  - per-shot face tracks are median-filtered and use a 4% dead zone;
+  - the crop pans smoothly within a shot via a piecewise-linear `crop x` expression (`x_expr`);
+  - vertical placement keeps the face ~38% from the top on punch-ins.
+  - Verified on a real face photo moving across a 1080p frame: the crop stays centred while the face pans.
+- **Cuts land in silence:** `snap_to_quiet` moves every cut to the quietest 10 ms within ±0.12 s, using a 16 kHz
+  RMS envelope, so imprecise Whisper timestamps don't clip syllables. Caption retiming now assigns words by
+  overlap, so a nudged cut never drops a caption.
+- **Hook title:** balanced 1–3 lines, with smaller font and an ellipsis for very long hooks (never wider than the
+  screen).
+- **Growth analysis:**
+  - edit facts now include `words_per_s` and `pans`;
+  - new dimensions `pace` and `cut_share`;
+  - the duration dimension uses the real edited length.
+  - The dashboard clip table has an "Edit" column (shots, seconds cut, framing).
+- **Speed:** the same 24 s face clip renders in 7.9–8.7 s with ClipForge vs 10.6 s with v1 (CPU, preset medium).
+- 13 engine tests; full suite 128 passed.

@@ -20,6 +20,10 @@ def _bucket_duration(d: float) -> str:
     return "<20s" if d < 20 else "20-35s" if d < 35 else "35-50s" if d < 50 else "50s+"
 
 
+def _bucket_pace(wps: float) -> str:
+    return "<2.5 w/s" if wps < 2.5 else "2.5-3.5 w/s" if wps < 3.5 else "3.5+ w/s"
+
+
 def breakdowns(s: Session) -> dict[str, dict[str, Any]]:
     rows = s.execute(select(Submission, Clip, SocialAccount, Campaign)
                      .join(Clip, Clip.id == Submission.clip_id)
@@ -29,7 +33,8 @@ def breakdowns(s: Session) -> dict[str, dict[str, Any]]:
     groups: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     for sub, clip, acc, c in rows:
         v = float(sub.views or 0)
-        groups["duration"][_bucket_duration(clip.end_s - clip.start_s)].append(v)
+        edit = (clip.moment_breakdown or {}).get("edit") or {}
+        groups["duration"][_bucket_duration(edit.get("kept_s") or (clip.end_s - clip.start_s))].append(v)
         groups["platform"][sub.platform].append(v)
         groups["account"][acc.label].append(v)
         groups["campaign"][f"{c.id}:{c.name[:30]}"].append(v)
@@ -38,6 +43,10 @@ def breakdowns(s: Session) -> dict[str, dict[str, Any]]:
         if sub.published_at:
             groups["hour_utc"][f"{sub.published_at.hour:02d}"].append(v)
         groups["hook_question"]["yes" if "?" in (clip.hook or "") else "no"].append(v)
+        if edit.get("kept_s"):                       # ClipForge clips: how tight the edit was vs. views
+            groups["pace"][_bucket_pace(edit.get("words_per_s", 0))].append(v)
+            share = edit.get("cut_s", 0) / max(edit["kept_s"] + edit.get("cut_s", 0), 0.1)
+            groups["cut_share"]["<10%" if share < 0.1 else "10-25%" if share < 0.25 else "25%+"].append(v)
     out: dict[str, dict[str, Any]] = {}
     for dim, g in groups.items():
         out[dim] = {k: {"n": len(v), "median_views": statistics.median(v), "enough_data": len(v) >= MIN_SAMPLE}

@@ -7,8 +7,8 @@ from typing import Any
 
 from ..production import Moment, _ff_path, probe, run
 from .captions import build_ass_v2
-from .cuts import kept_duration, plan_cuts, retime
-from .framing import Shot, plan_shots
+from .cuts import audio_envelope, kept_duration, plan_cuts, retime, snap_to_quiet
+from .framing import Shot, plan_shots, x_expr
 
 FPS = 30
 
@@ -23,8 +23,12 @@ def _shot_video(i: int, sh: Shot, rel_a: float, rel_b: float, mode: str, w: int,
     if mode == "crop":
         cw, ch = _even(h * 9 / 16 / z), _even(h / z)
         cw = min(cw, _even(w))
-        x = int(min(max((sh.cx or 0.5) * w - cw / 2, 0), w - cw))
-        y = int((h - ch) * 0.35)                          # punch-in keeps the head in the upper third
+        # face kept ~38% from the top of the frame on punch-ins (headroom like a camera operator would leave)
+        y = int(min(max(sh.cy * h - ch * 0.38, 0), h - ch))
+        if len(sh.track) > 1:               # speaker moves during the shot: the crop pans with them
+            x = f"'clip(({x_expr(sh.track, sh.cx or 0.5)})*iw-ow/2,0,iw-ow)'"
+        else:
+            x = str(int(min(max((sh.cx or 0.5) * w - cw / 2, 0), w - cw)))
         body = f"crop={cw}:{ch}:{x}:{y},scale=1080:1920"
     elif mode == "fill":
         body = (f"scale={_even(1080 * z)}:{_even(1920 * z)}:force_original_aspect_ratio=increase,"
@@ -46,6 +50,8 @@ def render_v2(src_path: str, m: Moment, out_path: Path, *, hook: bool = True,
     if style.get("jump_cuts", os.environ.get("CLIP_JUMP_CUTS", "1") != "0"):
         segs, spoken = plan_cuts(m.words, m.start, m.end, max_gap=float(style.get("max_gap", 0.35)),
                                  min_duration=float(style.get("min_duration", 0)))
+        if len(segs) > 1 and style.get("snap_cuts", True):
+            segs = snap_to_quiet(segs, audio_envelope(src_path, m.start, m.end), m.start)
     else:
         segs, spoken = [(m.start, m.end)], [x for x in m.words if x["e"] > m.start and x["s"] < m.end]
     framing = style.get("framing", os.environ.get("CLIP_FRAMING", "auto"))
@@ -84,4 +90,6 @@ def render_v2(src_path: str, m: Moment, out_path: Path, *, hook: bool = True,
          "-ar", "48000", "-movflags", "+faststart", str(out_path)])
     return {"engine": "clipforge", "framing": mode, "shots": n, "kept_s": round(dur, 2),
             "cut_s": round((m.end - m.start) - dur, 2),
-            "punch_ins": sum(1 for x in shots if x.zoom > 1)}
+            "punch_ins": sum(1 for x in shots if x.zoom > 1),
+            "words_per_s": round(len(words) / dur, 2) if dur else 0.0,
+            "pans": sum(1 for x in shots if len(x.track) > 1)}

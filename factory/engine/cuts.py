@@ -60,15 +60,64 @@ def retime(words: list[dict[str, Any]], segs: list[tuple[float, float]]) -> list
     for a, b in segs:
         bounds.append((a, b, offset))
         offset += b - a
-    for w in words:
-        for a, b, off in bounds:
-            if a - 1e-6 <= w["s"] < b:
-                s = off + (w["s"] - a)
-                e = off + (min(w["e"], b) - a)
-                out.append({**w, "s": round(s, 3), "e": round(max(e, s + 0.05), 3)})
-                break
+    for w in words:    # the shot that holds most of the word (cut points may have been nudged into silence)
+        best = max(bounds, key=lambda x: min(w["e"], x[1]) - max(w["s"], x[0]))
+        a, b, off = best
+        if min(w["e"], b) - max(w["s"], a) <= 0:
+            continue
+        s = off + (max(w["s"], a) - a)
+        e = off + (min(w["e"], b) - a)
+        out.append({**w, "s": round(s, 3), "e": round(max(e, s + 0.05), 3)})
     return out
 
 
 def kept_duration(segs: list[tuple[float, float]]) -> float:
     return sum(b - a for a, b in segs)
+
+
+def audio_envelope(path: str, start: float, end: float, hop: float = 0.01) -> list[float]:
+    """RMS loudness per `hop` seconds of the clip window (16 kHz mono), [] if unavailable."""
+    import subprocess
+    try:
+        import numpy as np
+    except ImportError:
+        return []
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", path, "-vn",
+                          "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], capture_output=True, timeout=300).stdout
+    if not raw:
+        return []
+    a = np.frombuffer(raw[: len(raw) // 2 * 2], dtype=np.int16).astype(np.float32)
+    n = int(16000 * hop)
+    frames = len(a) // n
+    if frames == 0:
+        return []
+    return np.sqrt((a[: frames * n].reshape(frames, n) ** 2).mean(axis=1)).tolist()
+
+
+def snap_to_quiet(segs: list[tuple[float, float]], env: list[float], origin: float, hop: float = 0.01,
+                  reach: float = 0.12) -> list[tuple[float, float]]:
+    """Move every cut point to the quietest 10 ms within ±`reach` s, so cuts land between syllables even when the
+    transcript timestamps are off by a word fragment. Outer edges of the clip are left alone."""
+    if not env or len(segs) < 2:
+        return segs
+
+    def quietest(t: float, lo: float, hi: float) -> float:
+        i0, i1 = max(0, int((lo - origin) / hop)), min(len(env) - 1, int((hi - origin) / hop))
+        if i1 <= i0:
+            return t
+        k = min(range(i0, i1 + 1), key=lambda i: (env[i], abs(origin + i * hop - t)))
+        return origin + k * hop
+
+    out = [list(s) for s in segs]
+    for i in range(len(out)):
+        if i > 0:              # start of a shot after a cut
+            out[i][0] = quietest(out[i][0], out[i][0] - reach, min(out[i][0] + reach * 0.6, out[i][1] - 0.2))
+        if i < len(out) - 1:   # end of a shot before a cut
+            out[i][1] = quietest(out[i][1], max(out[i][1] - reach * 0.6, out[i][0] + 0.2), out[i][1] + reach)
+    merged: list[list[float]] = []
+    for a, b in out:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return [(round(a, 3), round(b, 3)) for a, b in merged]

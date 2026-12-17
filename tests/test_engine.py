@@ -34,6 +34,26 @@ def test_retime_maps_to_cut_timeline():
     segs = [(0.0, 0.4), (4.9, 5.4)]
     rt = cuts.retime(words, segs)
     assert rt[0]["s"] == 0.0 and abs(rt[1]["s"] - 0.5) < 1e-6         # 0.4 kept + 0.1 into the 2nd shot
+    # a word whose start was nudged out of the shot by cut snapping still gets its caption
+    rt = cuts.retime([_w("late", 4.85, 5.2)], segs)
+    assert len(rt) == 1 and abs(rt[0]["s"] - 0.4) < 1e-6
+
+
+def test_snap_to_quiet_moves_cuts_into_silence():
+    env = [1.0] * 300                       # 3 s at 10 ms, loud everywhere ...
+    for i in range(108, 112):
+        env[i] = 0.0                        # ... except a gap at 1.08-1.12 s
+    segs = cuts.snap_to_quiet([(0.0, 1.0), (1.5, 3.0)], env, origin=0.0)
+    assert abs(segs[0][1] - 1.08) < 0.011    # the first shot now ends in the silence, not mid-syllable
+    assert segs[0][0] == 0.0 and segs[1][1] == 3.0   # clip edges untouched
+
+
+def test_hook_lines_balanced_and_bounded():
+    text, size = captions.hook_lines("Nobody talks about this")
+    assert text.count("\\N") == 1 and size == 64
+    long = "word " * 40
+    text, size = captions.hook_lines(long)
+    assert size == 54 and text.count("\\N") <= 2 and text.endswith("…")
 
 
 def test_caption_groups_and_emphasis():
@@ -45,21 +65,47 @@ def test_caption_groups_and_emphasis():
     assert "\\t(0,90" in ass and captions.EMPHASIS in ass and "\\clip(0,0,1080,1920)" in ass and "HOOK" in ass
 
 
-def test_plan_shots_follows_face_and_punches_in(monkeypatch):
-    pytest.importorskip("cv2")
-    seq = iter([0.3, 0.3, 0.32, 0.7, 0.71, 0.7] + [0.5] * 50)
-    monkeypatch.setattr(framing, "_faces_at", lambda *a, **k: [(next(seq), 1000.0)])
-    mode, shots = framing.plan_shots("x.mp4", [(0, 2), (2, 4)], 1920, 1080)
+def _samples(xs, step=0.5, t0=0.25, second=None):
+    out = []
+    for i, x in enumerate(xs):
+        faces = [(x, 0.4, 1000.0)] + ([(second, 0.4, 900.0)] if second is not None else [])
+        out.append((t0 + i * step, faces))
+    return out
+
+
+def test_plan_shots_follows_face_and_punches_in():
+    samples = _samples([0.3, 0.3, 0.32, 0.3, 0.7, 0.71, 0.7, 0.7])
+    mode, shots = framing.plan_shots("x.mp4", [(0, 2), (2, 4)], 1920, 1080, samples=samples)
     assert mode == "crop"
     assert abs(shots[0].cx - 0.3) < 0.03 and abs(shots[1].cx - 0.7) < 0.03
     assert shots[0].zoom == 1.0 and shots[1].zoom > 1.0
+    assert len(shots[0].track) == 1                      # 0.30 -> 0.32 is inside the dead zone: no camera move
 
 
-def test_plan_shots_two_people_falls_back_to_fit(monkeypatch):
-    pytest.importorskip("cv2")
-    monkeypatch.setattr(framing, "_faces_at", lambda *a, **k: [(0.3, 1000.0), (0.7, 900.0)])
-    mode, _ = framing.plan_shots("x.mp4", [(0, 2), (2, 4)], 1920, 1080)
+def test_plan_shots_pans_with_moving_speaker():
+    samples = _samples([0.2, 0.3, 0.4, 0.5, 0.6, 0.7])
+    _, shots = framing.plan_shots("x.mp4", [(0, 3)], 1920, 1080, samples=samples)
+    track = shots[0].track
+    assert len(track) >= 4 and track[0][1] < 0.35 and track[-1][1] > 0.6
+    expr = framing.x_expr(track, 0.5)
+    from math import isclose
+    # evaluate the FFmpeg expression with Python to check the camera path (if/lt -> conditional)
+    def ev(tt):
+        e = expr.replace("if(", "_if(").replace("lt(", "_lt(")
+        return eval(e, {"_if": lambda c, a, b: a if c else b, "_lt": lambda a, b: a < b, "t": tt})
+    assert isclose(ev(0.0), track[0][1]) and isclose(ev(10.0), track[-1][1])
+    assert track[0][1] <= ev(1.0) <= track[-1][1]
+
+
+def test_plan_shots_two_people_falls_back_to_fit():
+    mode, _ = framing.plan_shots("x.mp4", [(0, 2), (2, 4)], 1920, 1080,
+                                 samples=_samples([0.3] * 8, second=0.7))
     assert mode == "fit"
+
+
+def test_plan_shots_no_faces_and_vertical():
+    assert framing.plan_shots("x.mp4", [(0, 2)], 1920, 1080, samples=[(0.25, []), (0.75, [])])[0] == "fit"
+    assert framing.plan_shots("x.mp4", [(0, 2)], 1080, 1920, samples=[])[0] == "fill"
 
 
 @pytest.fixture

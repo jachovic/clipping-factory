@@ -68,6 +68,14 @@ Eksperyment A/B „engine” (ClipForge vs v1) startuje sam:
 
 Test na syntetycznym materiale: z 24 s klipu z pauzami wycięto 8,7 s (36%), 10 ujęć, render ~16 s.
 
+Poprawki (sesja 10b):
+- Kadr płynnie podąża za osobą, która przesuwa się w trakcie ujęcia. Sprawdzone na prawdziwym zdjęciu twarzy
+  przesuwanym po kadrze 1080p.
+- Cięcia trafiają w najcichsze 10 ms, więc nie ucinają sylab.
+- Hak mieści się w 1–3 liniach.
+- Tempo montażu (słowa/s, % wyciętego czasu) jest analizowane w raportach wzrostu.
+- ClipForge renderuje szybciej niż v1: 8 s wobec 10,6 s na tym samym fragmencie.
+
 ## Źródła
 - [Content Rewards: How Much Do Clippers Make](https://contentrewards.com/articles/how-much-do-clippers-make)
 - [Content Rewards: Clipping Data, Nov 2026 (707 kampanii)](https://contentrewards.com/articles/clipping-data)
