@@ -322,12 +322,13 @@ whisper hallucinates lyrics, and jump cuts chop the song.
 ### `factory/engine/music.py`
 - `analyze`: one streamed ffmpeg pass at 11 kHz. Produces RMS, full-band spectral flux and low-band (<200 Hz)
   flux. A 60 s track takes ~0.5 s.
-- `beats`:
-  - kick/bass-weighted onset envelope, detrended;
-  - autocorrelation tempo in the 70–180 BPM range, preferring the 90–160 BPM octave;
-  - parabolic sub-frame period, comb phase search, per-beat snapping;
+- `beats` (reworked in 13b after testing on real songs, see below):
+  - onset envelope = spectral flux in 40 mel bands (dB), like hearing; linear FFT bins are ~90% treble;
+  - tempo: autocorrelation + harmonics (2x/3x/4x period) × a log-normal preference around 120 BPM (0.6 octave),
+    estimated from ±60 s of context (a concert or stream can change songs) and refined ±6% per window;
+  - phase: dynamic-programming tracker (Ellis 2007, tightness 100) on the raw envelope; the bass band gets extra
+    weight only when it pulses at the tempo (four-on-the-floor), not when it walks or syncopates;
   - onset-lag correction (flux peaks ~0.7 window before the audible hit).
-  - Synthetic 120 BPM track: 119.8 BPM, beat error max 16 ms, mean 7 ms.
 - `score_windows`: music = body + hook + 1.2·drop + 0.4·busy; action weights busy and loud.
 - `snap_to_beats`: starts one beat before the drop (pickup), ends on a bar line.
 - `detect`: builds Moments with mode, bpm and beats. Lyrics are kept only when mean word confidence is ≥ 0.6.
@@ -359,4 +360,39 @@ whisper hallucinates lyrics, and jump cuts chop the song.
   - end-to-end produce plus QC.
 - Dashboard test covers the source-mode select.
 - Full suite: 153 passed.
+
+## Session 13b: test on real songs
+
+Four Creative Commons tracks from librosa's example data (fetched from raw.githubusercontent.com):
+- Lena Orsa, Pistachio Ice Cream Ragtime (CC BY-NC);
+- Karissa Hobbs, Let's Go Fishin' (CC BY);
+- Kevin MacLeod, Vibe Ace (CC BY);
+- Admiral Bob, Choice, drum+bass stems (CC BY-NC).
+
+Reference: librosa 0.11 `beat_track`. Metric: F-measure (±70 ms) per 30 s window (stride 10 s), like production.
+
+| Track | librosa BPM | v1 (13) | 13b BPM | 13b F mean / min |
+|---|---|---|---|---|
+| Ragtime | 143.6 | 144.1, F 0.88 | 144.9 | 1.00 / 1.00 |
+| Folk (Karissa) | 117.5 | 88.7, F 0.26 | 117.7 | 0.61 / 0.33 |
+| Jazz (Vibe Ace) | 129.2 | 86.6, F 0.34 | 131.4 | 1.00 / 1.00 |
+| Drum & bass (Choice) | 136.0 | 90.5, F 0.36 | 135.6 | 0.98 / 0.98 |
+
+Findings:
+- v1 picked the dotted 2/3 period on 3 of 4 real tracks. The harmonic sum + tempo prior fixed it: 100% of windows
+  are within 4% of librosa's tempo.
+- A fixed beat grid drifted off live playing. The DP tracker follows it.
+- Our DP on librosa's envelope matches librosa at 96% on the folk track, so the remaining folk gap is the onset
+  envelope (strummed guitar, no drum), not the tracker. Our beats there sit on strong onsets of our own envelope,
+  so it is a quarter-beat disagreement, not noise.
+- There is a constant −28 ms offset against librosa (time convention: librosa centres frames). On the synthetic
+  track with known kick times the error is ≤ 18 ms.
+- Full path on the four songs:
+  - detection takes 0.1–0.5 s per song;
+  - clips are 20–21 s, on bar lines, with nothing cut from the audio;
+  - render takes 8–15 s.
+
+New regression tests:
+- a synthetic tresillo kick (3+3+2) with backbeat at 128 BPM: the old tracker said 85.6 BPM, the new one says 128.5;
+- a long set with a 100 BPM song followed by a 140 BPM song: each window gets its own song's tempo.
 

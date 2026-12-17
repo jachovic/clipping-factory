@@ -80,7 +80,8 @@ Poprawki (sesja 10b):
 W aktywnej bazie (109 kampanii) jest 21 kampanii muzycznych, 9 z gier i 2 „Sound Campaign”. Cięcie na zdaniach się
 do nich nie nadaje (Whisper na muzyce zgaduje słowa), więc ClipForge ma osobny tryb:
 - wykrywa drop/refren z głośności, „gęstości” dźwięku i skoku energii;
-- śledzi rytm (BPM z autokorelacji uderzeń basu) z dokładnością ~16 ms;
+- śledzi rytm (tempo całego utworu + programowanie dynamiczne). Na 4 prawdziwych utworach (CC) tempo zgadza
+  się z biblioteką librosa w 100% okien, a uderzenia w 98–100% w trzech z nich (folk z gitarą: 61%);
 - klip zaczyna się uderzenie przed dropem i kończy na końcu taktu, ujęcia zmieniają się co 2 takty;
 - dźwięk jest jednym ciągłym fragmentem, a QC sprawdza, czy cięcia leżą na takcie (`cut_on_beat`).
 

@@ -118,3 +118,66 @@ def test_produce_local_music_campaign_end_to_end(s, song):
     names = {x["check"]: x for x in rep["checks"]}
     assert "captions_present" not in names and "ends_on_sentence" not in names
     assert names["cut_on_beat"]["ok"]
+
+
+def test_syncopated_kick_keeps_the_real_tempo(tmp_path):
+    """Tresillo kick (3+3+2) with a backbeat: the dotted 1.5-beat period is strong, but the beat is 128 BPM.
+    The old tracker answered 85.6 BPM here (2/3 tempo), as it did on real jazz/folk/drum & bass tracks."""
+    sr, dur, bpm = 22050, 40.0, 128.0
+    beat = 60 / bpm
+    t = np.arange(int(sr * dur)) / sr
+    y = 0.02 * np.sin(2 * np.pi * 330 * t)
+    rng = np.random.default_rng(3)
+    kt = np.arange(int(0.12 * sr)) / sr
+    kick = np.sin(2 * np.pi * (55 + 80 * np.exp(-kt * 30)) * kt) * np.exp(-kt * 22)
+    snare = rng.standard_normal(int(0.1 * sr)) * np.exp(-np.arange(int(0.1 * sr)) / (0.03 * sr))
+    hat = rng.standard_normal(int(0.02 * sr)) * np.exp(-np.arange(int(0.02 * sr)) / (0.004 * sr))
+
+    def hit(at, sig, g):
+        i = int(at * sr)
+        y[i:i + len(sig)] += g * sig[: max(0, len(y) - i)]
+    b0 = 0.2
+    while b0 + 4 * beat < dur:
+        for k in (0, 1.5, 3.0):
+            hit(b0 + k * beat, kick, 0.8)
+        for k in (1, 3):
+            hit(b0 + k * beat, snare, 0.35)
+        for k in range(8):
+            hit(b0 + k * beat / 2, hat, 0.08)
+        b0 += 4 * beat
+    wav = tmp_path / "synco.wav"
+    with wave.open(str(wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes((y / np.abs(y).max() * 0.9 * 32767).astype(np.int16).tobytes())
+    an = music.analyze(str(wav))
+    got, grid = music.beats(an, 5, 35)
+    assert abs(got - bpm) < 2
+    # beats sit on the quarter-note grid, not on the off-beat kick
+    err = max(min(abs(x - (0.2 + k * beat)) for k in range(100)) for x in grid)
+    assert err < 0.05
+
+
+def test_tempo_follows_song_changes_in_a_long_set(tmp_path):
+    """A concert/stream: 100 BPM song then a 140 BPM song. Each window gets its own song's tempo."""
+    sr = 11025
+    kt = np.arange(int(0.1 * sr)) / sr
+    kick = np.sin(2 * np.pi * (55 + 80 * np.exp(-kt * 30)) * kt) * np.exp(-kt * 22)
+    parts = []
+    for bpm in (100.0, 140.0):
+        y = np.zeros(int(sr * 150))
+        for k in range(int(150 / (60 / bpm)) - 1):
+            i = int((0.1 + k * 60 / bpm) * sr)
+            y[i:i + len(kick)] += kick
+        parts.append(y)
+    y = np.concatenate(parts)
+    wav = tmp_path / "set.wav"
+    with wave.open(str(wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes((y / np.abs(y).max() * 0.8 * 32767).astype(np.int16).tobytes())
+    an = music.analyze(str(wav))
+    assert abs(music.beats(an, 40, 70)[0] - 100) < 2
+    assert abs(music.beats(an, 230, 260)[0] - 140) < 2

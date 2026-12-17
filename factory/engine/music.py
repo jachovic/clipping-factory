@@ -22,6 +22,10 @@ FPS = SR / HOP
 # frame times are window starts; flux peaks when a hit is ~3/4 into the Hann window, so the audible onset
 # lands this much after the frame time
 ONSET_LAG = 0.7 * WIN / SR
+TEMPO_CENTER, TEMPO_SPREAD = 120.0, 0.6     # preferred tempo (BPM) and spread in octaves
+PHASE_LOW_WEIGHT = 2.0
+DP_TIGHTNESS = 100.0
+MEL_BANDS, MEL_FMAX, MEL_FLOOR = 40, 5000.0, 1e-3
 MUSIC_HINTS = re.compile(r"\b(music|song|track|single|album|mv|music video|performance|live|tour|concert|dance|"
                          r"choreo|lyrics?|dj|remix|sound campaign|audio|festival)\b", re.I)
 ACTION_HINTS = re.compile(r"\b(gaming|gameplay|game|gta|trailer|esports|fps|match|highlights?|race|f1|sports?)\b",
@@ -56,6 +60,25 @@ def source_mode(campaign: Any, words: list[dict[str, Any]], duration: float) -> 
     return "speech"
 
 
+def _mel_bank(n: int = 40, fmin: float = 30.0, fmax: float = 5000.0) -> tuple[Any, Any]:
+    """Triangular mel filterbank (n x WIN/2+1) and band centre frequencies. Linear FFT bins are ~90% treble, so an
+    onset measured on them is dominated by hi-hats and noise; mel bands weight the spectrum like hearing does."""
+    import numpy as np
+    mel = lambda f: 2595 * np.log10(1 + f / 700)            # noqa: E731
+    imel = lambda m: 700 * (10 ** (m / 2595) - 1)           # noqa: E731
+    edges = imel(np.linspace(mel(fmin), mel(fmax), n + 2))
+    freqs = np.fft.rfftfreq(WIN, 1 / SR)
+    bank = np.zeros((n, len(freqs)), dtype=np.float32)
+    for i in range(n):
+        lo, c, hi = edges[i], edges[i + 1], edges[i + 2]
+        up = (freqs - lo) / max(c - lo, 1e-9)
+        down = (hi - freqs) / max(hi - c, 1e-9)
+        bank[i] = np.maximum(0, np.minimum(up, down))
+        if not bank[i].any():                               # narrow low bands: take the nearest bin
+            bank[i, int(np.argmin(np.abs(freqs - c)))] = 1.0
+    return bank, edges[1:-1]
+
+
 def analyze(path: str, start: float = 0.0, end: float | None = None, chunk_s: float = 120.0) -> Analysis | None:
     import numpy as np
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}"] + (["-to", f"{end:.3f}"] if end else []) + \
@@ -63,7 +86,8 @@ def analyze(path: str, start: float = 0.0, end: float | None = None, chunk_s: fl
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     win = np.hanning(WIN).astype(np.float32)
     rms_parts, flux_parts, low_parts = [], [], []
-    low_bins = max(2, int(200 / (SR / WIN)))
+    mel, centers = _mel_bank(MEL_BANDS, 30.0, MEL_FMAX)
+    low_bands = max(2, int((centers < 200).sum()))
     prev_spec = None
     carry = np.zeros(0, dtype=np.float32)
     step = int(chunk_s * SR) * 2
@@ -80,12 +104,13 @@ def analyze(path: str, start: float = 0.0, end: float | None = None, chunk_s: fl
         idx = np.arange(WIN)[None, :] + HOP * np.arange(n)[:, None]
         frames = x[idx]
         rms_parts.append(np.sqrt((frames ** 2).mean(axis=1)))
-        spec = np.log1p(10 * np.abs(np.fft.rfft(frames * win, axis=1)))
+        power = np.abs(np.fft.rfft(frames * win, axis=1)) ** 2
+        spec = 10 * np.log10(power @ mel.T + MEL_FLOOR)         # dB in mel bands: what the ear hears as a hit
         first = prev_spec if prev_spec is not None else spec[:1]
         diff = np.diff(np.vstack([first, spec]), axis=0)
         pos = np.maximum(diff, 0)
-        flux_parts.append(pos.sum(axis=1))
-        low_parts.append(pos[:, 1:low_bins + 1].sum(axis=1))
+        flux_parts.append(pos.mean(axis=1))
+        low_parts.append(pos[:, :low_bands].mean(axis=1))
         prev_spec = spec[-1:]
         carry = x[n * HOP:]
     proc.wait()
@@ -100,6 +125,83 @@ def _smooth(a: Any, frames: int) -> Any:
     return np.convolve(a, np.ones(k) / k, mode="same")
 
 
+def _autocorr(o: Any) -> Any:
+    import numpy as np
+    n = len(o)
+    f = np.fft.rfft(o, 2 * n)
+    ac = np.fft.irfft(f * np.conj(f))[:n]
+    return ac / ac[0] if ac[0] > 0 else ac
+
+
+def _pulse(a: Any) -> Any:
+    import numpy as np
+    a = a.astype(np.float64)
+    return np.maximum(a - _smooth(a, FPS * 1.0), 0)          # keep the pulse, drop slow loudness changes
+
+
+def context_lag(an: Analysis, i0: int, i1: int) -> int:
+    """Tempo around a window (±60 s): songs rarely change tempo, and a 30 s window alone is easily fooled by a
+    break; a bounded context still lets a concert or stream move from song to song."""
+    ctx = int(FPS * 60)
+    seg = an.onset[max(0, i0 - ctx):i1 + ctx]
+    return _tempo_lag(_pulse(seg))[0] if len(seg) >= FPS * 8 else 0
+
+
+def _tempo_lag(o: Any, near: int = 0) -> tuple[int, float, Any]:
+    """Beat period in frames from an onset envelope: autocorrelation + harmonics (a true beat also repeats at 2x,
+    3x, 4x its period; a syncopated 'dotted' period does not) + a log-normal preference around 120 BPM.
+    Tuned on real CC-licensed tracks (ragtime, jazz, drum & bass, pop) against librosa's tracker."""
+    import numpy as np
+    ac = _autocorr(o)
+    if ac[0] <= 0:
+        return 0, 0.0, ac
+    lo, hi = int(FPS * 60 / 200), int(FPS * 60 / 60)
+    if near:                                    # refine around the whole-track tempo (±6%)
+        lo, hi = max(lo, int(near * 0.94)), min(hi, int(near * 1.06) + 1)
+    if hi >= len(ac) or lo >= hi:
+        return 0, 0.0, ac
+    lags = np.arange(lo, hi)
+    sc = ac[lags].copy()
+    for mult in (2, 3, 4):
+        idx = lags * mult
+        ok = idx < len(ac)
+        sc[ok] += ac[idx[ok]] / mult
+    sc *= np.exp(-0.5 * (np.log2(60 * FPS / lags / TEMPO_CENTER) / TEMPO_SPREAD) ** 2)
+    lag = int(lags[int(np.argmax(sc))])
+    return lag, float(ac[lag]), ac
+
+
+def _dp_beats(o: Any, period: float, tightness: float = DP_TIGHTNESS) -> list[int]:
+    """Dynamic-programming beat tracker (Ellis 2007): beats sit on strong onsets AND keep roughly the period,
+    so the grid follows a live player who drifts a little instead of sliding off the music."""
+    import numpy as np
+    n = len(o)
+    # local score: onsets blurred by a narrow Gaussian (~period/32), so a hit one frame early or late still counts
+    g = np.arange(-int(period), int(period) + 1)
+    o = np.convolve(o, np.exp(-0.5 * (g * 32.0 / period) ** 2), mode="same")
+    lo, hi = max(1, int(round(period / 2))), int(round(period * 2))
+    offs = np.arange(lo, hi + 1)
+    penalty = -tightness * np.log(offs / period) ** 2
+    score = o.astype(np.float64).copy()
+    back = np.full(n, -1)
+    for i in range(lo, n):
+        prev = i - offs
+        ok = prev >= 0
+        cand = score[prev[ok]] + penalty[ok]
+        j = int(np.argmax(cand))
+        if cand[j] > 0:
+            score[i] = o[i] + cand[j]
+            back[i] = prev[ok][j]
+    # end on the best-scoring frame within the last period, then walk back
+    tail = max(0, n - int(round(period)))
+    i = tail + int(np.argmax(score[tail:]))
+    out = []
+    while i >= 0:
+        out.append(i)
+        i = int(back[i])
+    return out[::-1]
+
+
 def beats(an: Analysis, t0: float, t1: float) -> tuple[float, list[float]]:
     """(bpm, beat times) inside [t0, t1]; bpm 0 when there is no steady pulse."""
     import numpy as np
@@ -107,23 +209,10 @@ def beats(an: Analysis, t0: float, t1: float) -> tuple[float, list[float]]:
     full = an.onset[i0:i1].astype(np.float64)
     if len(full) < FPS * 4:
         return 0.0, []
-    low = an.low[i0:i1].astype(np.float64) if an.low is not None else np.zeros_like(full)
-    # the felt beat sits on kick/bass: weight low-frequency onsets (a snare or hi-hat must not win the phase)
-    o = low / (low.mean() or 1.0) * 2.0 + full / (full.mean() or 1.0)
-    o = o - _smooth(o, FPS * 1.0)          # keep the pulse, drop slow loudness changes
-    o = np.maximum(o, 0)
-    ac = np.correlate(o, o, mode="full")[len(o) - 1:]
-    lo, hi = int(FPS * 60 / 180), int(FPS * 60 / 70)
-    if hi >= len(ac) or ac[0] <= 0:
+    full = _pulse(full)
+    lag, strength, ac = _tempo_lag(full, near=context_lag(an, i0, i1))
+    if not lag or strength < 0.12:
         return 0.0, []
-    lag = lo + int(np.argmax(ac[lo:hi]))
-    strength = ac[lag] / ac[0]
-    if strength < 0.12:
-        return 0.0, []
-    # prefer 90-160 BPM when a half/double tempo is nearly as strong (human-felt beat)
-    for alt in (lag * 2, lag // 2):
-        if lo <= alt < hi and ac[alt] > 0.85 * ac[lag] and 90 <= 60 * FPS / alt <= 160:
-            lag = alt
     # sub-frame period: parabolic interpolation around the autocorrelation peak (23 ms frames are too coarse:
     # a 0.5-frame error drifts the grid by ~0.4 s over a 20 s clip)
     lagf = float(lag)
@@ -132,17 +221,18 @@ def beats(an: Analysis, t0: float, t1: float) -> tuple[float, list[float]]:
         den = a_ - 2 * b_ + c_
         if den < 0:
             lagf = lag + 0.5 * (a_ - c_) / den
-    count = int((len(o) - 1) / lagf)
-    ks = np.arange(count + 1)
-    phases = [o[np.minimum(len(o) - 1, np.round(p + ks * lagf).astype(int))].sum() for p in range(lag)]
-    phase = int(np.argmax(phases))
-    times = []
-    for k in ks:                                  # snap every beat to the strongest onset within ±2 frames
-        c = int(round(phase + k * lagf))
-        if c >= len(o):
-            break
-        lo_i, hi_i = max(0, c - 2), min(len(o), c + 3)
-        times.append(an.i2t(i0 + lo_i + int(np.argmax(o[lo_i:hi_i]))) + ONSET_LAG)
+    # phase: DP on the raw envelope (detrending + clipping helps the tempo estimate but loses the onsets' shape).
+    # The felt beat sits on kick/bass, so low-frequency onsets get extra weight (a hi-hat on the off-beat must not win)
+    raw = an.onset[i0:i1].astype(np.float64)
+    low = an.low[i0:i1].astype(np.float64) if an.low is not None else np.zeros_like(raw)
+    # ... but only when the low band really pulses at this tempo (four-on-the-floor pop/EDM). In folk/jazz the bass
+    # walks or syncopates, and weighting it would pull the grid off the beat people clap to.
+    low_ac = _autocorr(_pulse(low))
+    pulse = float(low_ac[max(1, lag - 1):lag + 2].max()) if len(low_ac) > lag + 1 else 0.0
+    w = PHASE_LOW_WEIGHT * min(1.0, max(0.0, (pulse - 0.25) / 0.25))
+    o = raw / (raw.mean() or 1.0) + w * low / (low.mean() or 1.0)
+    frames = _dp_beats(o / (o.std() or 1.0), lagf)
+    times = [an.i2t(i0 + int(f)) + ONSET_LAG for f in frames]
     return float(round(60 * FPS / lagf, 1)), [float(round(t, 3)) for t in times if t0 <= t <= t1]
 
 
