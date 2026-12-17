@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 from typing import Any
 
 from sqlalchemy import (JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text,
@@ -139,7 +140,7 @@ class Clip(Base):
     text: Mapped[str] = mapped_column(Text, default="")
     variant: Mapped[str] = mapped_column(String(64), default="v1")
     path: Mapped[str] = mapped_column(Text, default="")
-    content_hash: Mapped[str] = mapped_column(String(64), default="")
+    content_hash: Mapped[str] = mapped_column(String(512), default="")   # visual fingerprint (128+ hex chars)
     status: Mapped[str] = mapped_column(String(32), default="planned")
     qc_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     qc_report: Mapped[dict[str, Any]] = mapped_column(default=dict)
@@ -290,10 +291,25 @@ class Job(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3)
     locked_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    locked_by: Mapped[str] = mapped_column(String(128), default="")   # worker id holding the job
     last_error: Mapped[str] = mapped_column(Text, default="")
     result: Mapped[dict[str, Any]] = mapped_column(default=dict)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class WorkerBeat(Base):
+    """Live registry of worker processes (any number, on any machine sharing the database)."""
+    __tablename__ = "worker_beats"
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)     # host:pid:lane
+    host: Mapped[str] = mapped_column(String(128), default="")
+    lane: Mapped[str] = mapped_column(String(16), default="all")
+    started_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    seen_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now, index=True)
+    current_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    current_kind: Mapped[str] = mapped_column(String(64), default="")
+    jobs_done: Mapped[int] = mapped_column(Integer, default=0)
+    jobs_failed: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class AuditLog(Base):
@@ -356,7 +372,11 @@ class Setting(Base):
 
 # ------------------------------------------------------------------ engine
 _url = settings.db_url
-engine = create_engine(_url, future=True,
+_pool = {} if _url.startswith("sqlite") else {
+    # many worker processes share one Postgres: keep each process's connection pool small
+    "pool_size": int(os.environ.get("DB_POOL_SIZE", "3")), "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "4")),
+    "pool_pre_ping": True, "pool_recycle": 1800}
+engine = create_engine(_url, future=True, **_pool,
                        connect_args={"check_same_thread": False, "timeout": 60} if _url.startswith("sqlite") else {})
 
 if _url.startswith("sqlite"):
@@ -385,9 +405,16 @@ def migrate() -> list[str]:
         for table in Base.metadata.sorted_tables:
             if not insp.has_table(table.name):
                 continue
-            have = {c["name"] for c in insp.get_columns(table.name)}
+            cols = {c["name"]: c for c in insp.get_columns(table.name)}
+            have = set(cols)
             for col in table.columns:
                 if col.name in have:
+                    # widen VARCHAR columns that a newer version made longer (Postgres enforces lengths; SQLite doesn't)
+                    old_len = getattr(cols[col.name]["type"], "length", None)
+                    new_len = getattr(col.type, "length", None)
+                    if engine.dialect.name == "postgresql" and old_len and new_len and new_len > old_len:
+                        conn.execute(text(f"ALTER TABLE {table.name} ALTER COLUMN {col.name} TYPE VARCHAR({new_len})"))
+                        added.append(f"{table.name}.{col.name} widened to {new_len}")
                     continue
                 ddl_type = col.type.compile(dialect=engine.dialect)
                 default = ""

@@ -41,6 +41,10 @@ def main(argv: list[str] | None = None) -> None:
     rp.add_argument("--days", type=int, default=0)
     wk = sub.add_parser("worker", help="run the scheduler + job worker (long-running)")
     wk.add_argument("--lane", choices=["all", "light", "heavy"], default="all")
+    wk.add_argument("--procs", type=int, default=1, help="run this many worker processes (restarted if they die)")
+    st = sub.add_parser("selftest", help="queue-throughput check of a (multi-worker) deployment")
+    st.add_argument("--jobs", type=int, default=300)
+    st.add_argument("--timeout", type=int, default=300)
     sub.add_parser("bot", help="run the Telegram bot (long-running)")
     w = sub.add_parser("web", help="run the dashboard")
     w.add_argument("--host", default="127.0.0.1")
@@ -125,8 +129,14 @@ def main(argv: list[str] | None = None) -> None:
         with session() as s:
             print(json.dumps(cost_metrics(s, now() - dt.timedelta(days=a.days) if a.days else None), indent=2))
     elif a.cmd == "worker":
-        from .manager import worker_loop
-        worker_loop(lane=a.lane)
+        if a.procs > 1:
+            run_worker_pool(a.lane, a.procs)
+        else:
+            from .manager import worker_loop
+            worker_loop(lane=a.lane)
+    elif a.cmd == "selftest":
+        from .scale import selftest
+        print(json.dumps(selftest(a.jobs, a.timeout), indent=2))
     elif a.cmd == "bot":
         from .telegram_bot import run_bot
         run_bot()
@@ -148,6 +158,30 @@ def main(argv: list[str] | None = None) -> None:
     elif a.cmd == "backup":
         from .backup import backup_db
         print(backup_db())
+
+
+def run_worker_pool(lane: str, procs: int) -> None:
+    """N independent worker processes on this machine (true parallelism for rendering/transcription);
+    a process that dies is replaced. Combine with more machines for mass scale — they all share the database."""
+    import multiprocessing as mp
+    import time
+
+    def start():
+        from .manager import worker_loop
+        p = mp.Process(target=worker_loop, kwargs={"lane": lane}, daemon=False)
+        p.start()
+        return p
+    pool = [start() for _ in range(procs)]
+    print(f"{procs} worker processes ({lane}) running")
+    try:
+        while True:
+            time.sleep(10)
+            for i, p in enumerate(pool):
+                if not p.is_alive():
+                    pool[i] = start()
+    except KeyboardInterrupt:
+        for p in pool:
+            p.terminate()
 
 
 def heavy_workers() -> int:

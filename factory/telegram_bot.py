@@ -40,7 +40,11 @@ def _table(rows: list[str], empty: str = "(none)") -> str:
 
 
 def c_status(s: Session, a: list[str]) -> str:
-    return "\n".join(f"{k}: {v}" for k, v in overview(s).items())
+    from .scale import fleet
+    f = fleet(s)
+    return "\n".join([*(f"{k}: {v}" for k, v in overview(s).items()),
+                      f"workers: {f['workers']} ({f['heavy']} heavy) on {f['hosts']} machine(s), "
+                      f"jobs running {f['jobs_running']}, ready {f['jobs_ready']}"])
 
 
 def c_campaigns(s: Session, a: list[str]) -> str:

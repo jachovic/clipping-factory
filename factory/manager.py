@@ -211,19 +211,27 @@ def clips_for_source(s: Session, c: Campaign, src: SourceAsset) -> int:
     return max(2, min(by_length, accounts * 2))
 
 
-def publish_backlog_limit() -> int:
+def publish_backlog_limit(s: Session | None = None) -> int:
+    """Unpublished clips allowed before production pauses: PUBLISH_BACKLOG_LIMIT (default 30), or two days of the
+    whole network's posting capacity if that is larger — so a big auto-publishing network is never starved."""
     import os
     try:
-        return max(5, int(os.environ.get("PUBLISH_BACKLOG_LIMIT", "30")))
+        base = max(5, int(os.environ.get("PUBLISH_BACKLOG_LIMIT", "30")))
     except ValueError:
-        return 30
+        base = 30
+    if s is None:
+        return base
+    from .accounts import daily_cap
+    cap = sum(daily_cap(a) for a in s.scalars(select(SocialAccount).where(
+        SocialAccount.status.in_(["registered", "active"]))))
+    return max(base, 2 * cap)
 
 
 def h_produce(s: Session, job: Job) -> dict:
     """Produce only what the owner can actually publish: pause when the unpublished backlog is full."""
     from .ops import RetryLater
     backlog = s.scalar(select(func.count()).select_from(Submission).where(Submission.status == "ready_to_publish")) or 0
-    if backlog >= publish_backlog_limit():
+    if backlog >= publish_backlog_limit(s):
         notify(s, "production_failed", "Produkcja wstrzymana: za dużo klipów czeka na publikację. "
                                        "Opublikuj najcenniejsze (Do zrobienia) — produkcja ruszy sama.")
         raise RetryLater("publish backlog full", dt.timedelta(hours=2))
@@ -313,29 +321,74 @@ def schedule_periodic(s: Session) -> None:
             enqueue(s, "period_report", {"days": 30}, dedupe_key=f"monthly_report:{t:%Y-%m}")
 
 
-def worker_loop(once: bool = False, idle_sleep: float = 5.0, lane: str = "all") -> None:
-    """lane: 'all' (single worker), 'light' (scheduling + quick jobs) or 'heavy' (production/downloads)."""
-    with session() as s:
-        n = recover_stale_jobs(s)
-        if n:
-            audit(s, "worker", "recovered_stale_jobs", count=n)
-    last_sched = 0.0
-    while True:
-        if lane != "heavy" and time.monotonic() - last_sched > 60:
+def worker_loop(once: bool = False, idle_sleep: float = 5.0, lane: str = "all", max_jobs: int | None = None) -> None:
+    """lane: 'all' (single worker), 'light' (scheduling + quick jobs) or 'heavy' (production/downloads).
+    Any number of these can run, on any number of machines sharing the database: each registers a heartbeat,
+    jobs are claimed without collisions, one elected worker runs the scheduler, and jobs held by a worker that
+    died are requeued within minutes."""
+    import threading
+    from .ops import heartbeat, is_scheduler_leader, worker_id
+    import os
+    wid = worker_id(lane)
+    scheduler_on = os.environ.get("FACTORY_SCHEDULER", "1") != "0"   # 0: pure job runner (extra scale-out workers)
+    state = {"job": None, "done": 0, "failed": 0, "sent_done": 0, "sent_failed": 0, "stop": False}
+    lock = threading.Lock()
+
+    def beat() -> None:
+        with lock:
+            d, f = state["done"] - state["sent_done"], state["failed"] - state["sent_failed"]
             with session() as s:
-                if run_state(s) != "stopped":
-                    schedule_periodic(s)
-                recover_stale_jobs(s)
-            last_sched = time.monotonic()
-        with session() as s:
-            job = claim_next_job(s, lane)
-            job_id = job.id if job else None
-        if job_id:
-            run_job(job_id, HANDLERS)
-            continue
-        if once:
-            return
-        time.sleep(idle_sleep)
+                heartbeat(s, wid, lane, state["job"], d, f)
+            state["sent_done"] += d
+            state["sent_failed"] += f
+
+    def beat_forever():
+        while not state["stop"]:
+            try:
+                beat()
+            except Exception:  # noqa: BLE001 - DB hiccup: try again next beat
+                pass
+            time.sleep(30)
+
+    with session() as s:
+        heartbeat(s, wid, lane)
+    if not once:
+        threading.Thread(target=beat_forever, name=f"heartbeat-{wid}", daemon=True).start()
+    last_sched, ran = 0.0, 0
+    try:
+        while True:
+            if lane != "heavy" and scheduler_on and time.monotonic() - last_sched > 60:
+                with session() as s:
+                    if is_scheduler_leader(s, wid):
+                        if run_state(s) != "stopped":
+                            schedule_periodic(s)
+                        n = recover_stale_jobs(s)
+                        if n:
+                            audit(s, "worker", "recovered_stale_jobs", count=n)
+                last_sched = time.monotonic()
+            with session() as s:
+                job = claim_next_job(s, lane, wid)
+                job_id, kind = (job.id, job.kind) if job else (None, "")
+            if job_id:
+                state["job"] = type("J", (), {"id": job_id, "kind": kind})()
+                run_job(job_id, HANDLERS)
+                with session() as s:
+                    st = s.get(Job, job_id).status
+                state["job"] = None
+                state["failed" if st == "failed" else "done"] += 1
+                ran += 1
+                if max_jobs and ran >= max_jobs:
+                    return
+                continue
+            if once:
+                return
+            time.sleep(idle_sleep)
+    finally:
+        state["stop"] = True
+        try:
+            beat()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ------------------------------------------------------------------- reports
@@ -594,6 +647,10 @@ def h_double_down(s: Session, job: Job) -> dict:
 
 
 HANDLERS["double_down"] = h_double_down
+
+from .scale import h_selftest  # noqa: E402
+
+HANDLERS["selftest"] = h_selftest
 SCHEDULE["double_down"] = 720
 SCHEDULE["detect_posts"] = 30
 SCHEDULE["account_sync"] = 1440

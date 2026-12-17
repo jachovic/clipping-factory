@@ -124,3 +124,13 @@ Crayo API calls · Telegram live messages · Whop bounties · YouTube upload · 
   - Campaigns about to run dry stop attracting production.
 - Double down on winners: sources whose clips get >= 2x their accounts' usual views (median, posts >= 48 h old) get up to 3 more 2-clip rounds while the campaign still pays.
   - Rounds run on the local engine. Moments already clipped from a source are excluded, so follow-up rounds never duplicate.
+- Mass scale (multi-worker / multi-machine on PostgreSQL):
+  - Jobs are claimed with `FOR UPDATE SKIP LOCKED`.
+  - Workers are registered with a 30 s heartbeat (`worker_beats`); jobs of dead workers are requeued in about 3 min.
+  - One elected scheduler leader; `factory worker --procs N` process pool; `FACTORY_SCHEDULER=0` for pure job runners.
+  - Small per-process DB pools; compose sets `max_connections=500` and `HEAVY_PROCS`.
+  - Fleet view in the dashboard (Automation) and `/status`; `factory selftest` deployment check.
+  - The backlog limit scales with network capacity.
+  - Measured: 100 worker processes, 3000 jobs in 8.6 s (~350 jobs/s), each exactly once, all 100 workers used.
+- Real Postgres bug fixed: `clips.content_hash` was VARCHAR(64) but fingerprints are 128+ chars, so the first render on a Postgres server would have failed. The column is widened, with an automatic migration for existing databases.
+- The full suite passes on PostgreSQL (115 passed), and CI now runs it on Postgres too. See SKALOWANIE.md.

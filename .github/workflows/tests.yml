@@ -11,3 +11,24 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
       - run: pip install -e ".[dev]"
       - run: python -m pytest -q
+
+  postgres:
+    # the production (multi-worker) database: the same suite must pass on PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      pg:
+        image: postgres:16
+        env: {POSTGRES_USER: factory, POSTGRES_PASSWORD: factory, POSTGRES_DB: factory}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U factory" --health-interval 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://factory:factory@localhost:5432/factory
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q

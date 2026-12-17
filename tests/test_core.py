@@ -862,6 +862,8 @@ def test_production_paused_when_publish_backlog_full(s, monkeypatch):
     from factory.ops import RetryLater
     monkeypatch.setenv("PUBLISH_BACKLOG_LIMIT", "5")
     c, clip = _published_setup(s)
+    for a in s.query(SocialAccount):          # tiny network: the configured limit applies, not network capacity
+        a.status = "paused"
     for i in range(5):
         s.add(Submission(campaign_id=c.id, marketplace=c.marketplace, clip_id=clip.id, account_id=i + 1,
                          platform=f"p{i}", status="ready_to_publish"))

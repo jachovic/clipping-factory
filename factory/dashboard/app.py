@@ -185,6 +185,16 @@ def build(section: str, msg: str = "") -> dict[str, Any]:
                 ctx["html"] = (f"<p>Run state: <b>{o['run_state']}</b>. Periodic jobs (minutes): {SCHEDULE}. "
                                "Daily report 07:00 UTC.</p>")
                 ctx["actions"] = ["running", "paused", "stopped"]
+                from ..ops import live_workers
+                from ..scale import fleet
+                f = fleet(s)
+                ctx["html"] += (f"<p>Workers: <b>{f['workers']}</b> on {f['hosts']} machine(s) "
+                                f"({f['heavy']} heavy, {f['light']} light), busy {f['busy']}; jobs running "
+                                f"{f['jobs_running']}, ready {f['jobs_ready']}.</p>")
+                ctx["tables"].append(T("Workers", ["Worker", "Lane", "Last seen", "Current job", "Done", "Failed"],
+                                       [[w.id, w.lane, w.seen_at.strftime("%H:%M:%S"),
+                                         f"#{w.current_job_id} {w.current_kind}" if w.current_job_id else "—",
+                                         w.jobs_done, w.jobs_failed] for w in live_workers(s)[:200]]))
             ctx["tables"].append(T("Jobs", ["#", "Kind", "Status", "Run at", "Attempts", "Error"],
                                    [[j.id, j.kind, j.status, j.run_at.strftime("%m-%d %H:%M"), j.attempts, j.last_error[:150]]
                                     for j in jobs if section == "automation" or j.kind in ("produce_clip", "inbox", "fetch_source")]))

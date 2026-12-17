@@ -5,6 +5,8 @@ import tempfile
 _TMP = tempfile.mkdtemp(prefix="factory-test-")
 os.environ["FACTORY_DATA_DIR"] = _TMP
 os.environ.pop("DATABASE_URL", None)
+if os.environ.get("TEST_DATABASE_URL"):          # run the same suite against PostgreSQL (production setup)
+    os.environ["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
 os.environ["TELEGRAM_OWNER_ID"] = "4242"
 for k in ("TELEGRAM_BOT_TOKEN", "CRAYO_API_KEY", "WHOP_USER_TOKEN", "DASHBOARD_TOKEN"):
     os.environ.pop(k, None)

@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .models import Approval, AuditLog, Job, LedgerEntry, SessionLocal, Setting, now
+from .models import Approval, AuditLog, Job, LedgerEntry, SessionLocal, Setting, WorkerBeat, now
 
 log = logging.getLogger("factory")
 
@@ -97,18 +97,62 @@ HEAVY_KINDS = {"produce_clip", "fetch_source", "publish_auto"}   # uploads + pro
 HEAVY_STALE_MIN = 360
 
 
+WORKER_DEAD_AFTER_S = 180      # no heartbeat for 3 min = the process is gone
+
+
+_WORKER_SEQ = __import__("itertools").count(1)
+
+
+def worker_id(lane: str) -> str:
+    """Unique per worker loop, also for several loops (threads) inside one process."""
+    import os
+    import socket
+    return f"{socket.gethostname()[:80]}:{os.getpid()}:{lane}:{next(_WORKER_SEQ)}"
+
+
+def heartbeat(s: Session, wid: str, lane: str, job: Job | None = None, done: int = 0, failed: int = 0) -> None:
+    import socket
+    b = s.get(WorkerBeat, wid)
+    if b is None:
+        b = WorkerBeat(id=wid, host=socket.gethostname()[:128], lane=lane)
+        s.add(b)
+    b.seen_at = now()
+    b.current_job_id, b.current_kind = (job.id, job.kind) if job else (None, "")
+    b.jobs_done = (b.jobs_done or 0) + done
+    b.jobs_failed = (b.jobs_failed or 0) + failed
+
+
+def live_workers(s: Session) -> list[WorkerBeat]:
+    return list(s.scalars(select(WorkerBeat).where(
+        WorkerBeat.seen_at >= now() - dt.timedelta(seconds=WORKER_DEAD_AFTER_S)).order_by(WorkerBeat.id)))
+
+
+def is_scheduler_leader(s: Session, wid: str) -> bool:
+    """Exactly one live scheduling worker (light/all lane, smallest id) runs the periodic scheduler and recovery,
+    so 100 workers don't all do it."""
+    cands = [b.id for b in live_workers(s) if b.lane in ("light", "all")]
+    return not cands or wid == min(cands)
+
+
 def recover_stale_jobs(s: Session, older_than_min: int = 30) -> int:
-    """Crash recovery: a job 'running' far longer than its kind can take belonged to a dead worker — requeue it."""
+    """Crash recovery: a job 'running' whose worker stopped sending heartbeats (or, for workers without a heartbeat,
+    running far longer than its kind can take) belonged to a dead worker — requeue it."""
+    dead_cut = now() - dt.timedelta(seconds=WORKER_DEAD_AFTER_S)
+    alive = select(WorkerBeat.id).where(WorkerBeat.seen_at >= dead_cut)
+    orphaned = s.execute(update(Job).where(Job.status == "running", Job.locked_by != "",
+                                           Job.locked_at < dead_cut, Job.locked_by.not_in(alive))
+                         .values(status="queued", locked_at=None, locked_by="")
+                         .execution_options(synchronize_session=False)).rowcount or 0
     light = s.execute(update(Job).where(Job.status == "running", Job.kind.not_in(HEAVY_KINDS),
                                         Job.locked_at < now() - dt.timedelta(minutes=older_than_min))
                       .values(status="queued", locked_at=None)).rowcount or 0
     heavy = s.execute(update(Job).where(Job.status == "running", Job.kind.in_(HEAVY_KINDS),
                                         Job.locked_at < now() - dt.timedelta(minutes=HEAVY_STALE_MIN))
                       .values(status="queued", locked_at=None)).rowcount or 0
-    return light + heavy
+    return orphaned + light + heavy
 
 
-def claim_next_job(s: Session, lane: str = "all") -> Job | None:
+def claim_next_job(s: Session, lane: str = "all", wid: str = "") -> Job | None:
     state = run_state(s)
     if state == "stopped":
         return None
@@ -119,10 +163,18 @@ def claim_next_job(s: Session, lane: str = "all") -> Job | None:
         q = q.where(Job.kind.in_(HEAVY_KINDS))
     elif lane == "light":
         q = q.where(Job.kind.not_in(HEAVY_KINDS))
+    if s.bind.dialect.name == "postgresql":
+        # many workers: each grabs a different row without waiting on the others
+        job = s.scalars(q.limit(1).with_for_update(skip_locked=True)).first()
+        if job is None:
+            return None
+        job.status, job.locked_at, job.locked_by, job.attempts = "running", now(), wid, job.attempts + 1
+        s.commit()
+        return job
     for job in s.scalars(q.limit(5)):
         # optimistic lock: only one worker wins the UPDATE
         res = s.execute(update(Job).where(Job.id == job.id, Job.status == "queued")
-                        .values(status="running", locked_at=now(), attempts=Job.attempts + 1))
+                        .values(status="running", locked_at=now(), locked_by=wid, attempts=Job.attempts + 1))
         if res.rowcount == 1:
             s.commit()
             s.refresh(job)
