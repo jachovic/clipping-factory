@@ -399,6 +399,25 @@ def learned_prefs(s: Session) -> dict[str, str]:
     return {k: v for k in ("duration", "hook_question") if (v := get_flag(s, f"pref_{k}"))}
 
 
+ENGINES = {"v1": "local", "local": "local", "v2": "clipforge", "clipforge": "clipforge"}
+
+
+def choose_engine(s: Session, clip_id: int) -> str:
+    """Which renderer makes this clip. CLIP_ENGINE=v1|v2 forces one; otherwise a concluded A/B test decides
+    (pref_engine), a running one splits clips 50/50 by id, and with neither ClipForge (v2) is the default."""
+    forced = ENGINES.get(os.environ.get("CLIP_ENGINE", "auto").lower())
+    if forced:
+        return forced
+    from .models import Experiment
+    from .ops import get_flag
+    if (pref := get_flag(s, "pref_engine")) in ("local", "clipforge"):
+        return pref
+    running = s.scalar(select(Experiment.id).where(Experiment.variable == "engine", Experiment.status == "running"))
+    if running:
+        return "clipforge" if clip_id % 2 == 0 else "local"
+    return "clipforge"
+
+
 def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: int = 2,
                   variant: str = "v1", style: dict[str, Any] | None = None, skip_used: bool = True) -> list[Clip]:
     transcribe(s, src, language=(campaign.language if campaign and campaign.language else None),
@@ -414,15 +433,30 @@ def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: in
     else:
         moments = detect_moments(src, campaign, n=n, prefs=learned_prefs(s), exclude=used)
     clips = []
+    min_dur = (campaign.min_duration_s if campaign and campaign.min_duration_s else 7.0) + 0.5
     for idx, m in enumerate(moments, 1):
         clip = Clip(campaign_id=campaign.id if campaign else None, source_id=src.id, engine="local",
                     start_s=m.start, end_s=m.end, moment_score=m.score, moment_breakdown=m.breakdown,
                     hook=m.hook, text=m.text, variant=variant, status="in_production")
         s.add(clip)
+        s.flush()
+        clip.engine = choose_engine(s, clip.id)
         s.commit()          # release the SQLite write lock before the long render (other lanes keep writing)
         out = settings.data_dir / "clips" / f"c{clip.campaign_id or 0}" / f"clip{clip.id}_{variant}.mp4"
         try:
-            render_clip(src, m, out, style=style)
+            if clip.engine == "clipforge":
+                from .engine import render_v2
+                try:
+                    edit = render_v2(src.path, m, out, style={**(style or {}), "min_duration": min_dur})
+                    clip.moment_breakdown = {**(m.breakdown or {}), "edit": edit}
+                except Exception as e:  # noqa: BLE001 — the new engine must never stall production
+                    from .ops import audit
+                    audit(s, "production", "clipforge_failed_fallback_v1", "clip", clip.id, level="warning",
+                          error=str(e)[:300])
+                    clip.engine = "local"
+                    render_clip(src, m, out, style=style)
+            else:
+                render_clip(src, m, out, style=style)
             clip.path = str(out)
             clip.content_hash = visual_fingerprint(out)
             clip.status = "rendered"

@@ -1,0 +1,87 @@
+"""ClipForge v2 renderer: jump cuts + per-shot framing + animated captions in one FFmpeg pass."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+from ..production import Moment, _ff_path, probe, run
+from .captions import build_ass_v2
+from .cuts import kept_duration, plan_cuts, retime
+from .framing import Shot, plan_shots
+
+FPS = 30
+
+
+def _even(x: float) -> int:
+    return max(2, int(x) // 2 * 2)
+
+
+def _shot_video(i: int, sh: Shot, rel_a: float, rel_b: float, mode: str, w: int, h: int, fit_w: int, fit_h: int) -> str:
+    head = f"[v{i}in]trim=start={rel_a:.3f}:end={rel_b:.3f},setpts=PTS-STARTPTS,"
+    z = sh.zoom
+    if mode == "crop":
+        cw, ch = _even(h * 9 / 16 / z), _even(h / z)
+        cw = min(cw, _even(w))
+        x = int(min(max((sh.cx or 0.5) * w - cw / 2, 0), w - cw))
+        y = int((h - ch) * 0.35)                          # punch-in keeps the head in the upper third
+        body = f"crop={cw}:{ch}:{x}:{y},scale=1080:1920"
+    elif mode == "fill":
+        body = (f"scale={_even(1080 * z)}:{_even(1920 * z)}:force_original_aspect_ratio=increase,"
+                f"crop=1080:1920")
+    else:  # fit: zoom inside the source frame, the blurred-fill composite happens after concat
+        body = f"crop={_even(w / z)}:{_even(h / z)},scale={fit_w}:{fit_h}"
+    return head + body + f",setsar=1,fps={FPS},format=yuv420p[v{i}]"
+
+
+def render_v2(src_path: str, m: Moment, out_path: Path, *, hook: bool = True,
+              style: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Render a 1080x1920 clip of moment `m`. Returns facts about the edit (kept seconds, shots, framing mode)."""
+    style = style or {}
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    v = next((st for st in probe(src_path)["streams"] if st["codec_type"] == "video"), None)
+    if v is None:
+        raise RuntimeError("source has no video stream")
+    w, h = int(v["width"]), int(v["height"])
+    if style.get("jump_cuts", os.environ.get("CLIP_JUMP_CUTS", "1") != "0"):
+        segs, spoken = plan_cuts(m.words, m.start, m.end, max_gap=float(style.get("max_gap", 0.35)),
+                                 min_duration=float(style.get("min_duration", 0)))
+    else:
+        segs, spoken = [(m.start, m.end)], [x for x in m.words if x["e"] > m.start and x["s"] < m.end]
+    framing = style.get("framing", os.environ.get("CLIP_FRAMING", "auto"))
+    mode, shots = plan_shots(src_path, segs, w, h, punch_in=float(style.get("punch_in", 1.12)))
+    if framing == "fit" and mode == "crop":
+        mode = "fit"
+    dur = kept_duration(segs)
+    words = retime(spoken, segs)
+    ass = out_path.with_suffix(".ass")
+    ass.write_text(build_ass_v2(words, dur, m.hook if hook else None, style), encoding="utf-8")
+
+    n = len(shots)
+    fit_w = 1080
+    fit_h = _even(1080 * h / w)
+    parts = [f"[0:v]split={n}" + "".join(f"[v{i}in]" for i in range(n)) if n > 1 else "[0:v]null[v0in]",
+             f"[0:a]asplit={n}" + "".join(f"[a{i}in]" for i in range(n)) if n > 1 else "[0:a]anull[a0in]"]
+    for i, sh in enumerate(shots):
+        ra, rb = sh.start - m.start, sh.end - m.start
+        parts.append(_shot_video(i, sh, ra, rb, mode, w, h, fit_w, fit_h))
+        fade = min(0.02, (rb - ra) / 4)
+        parts.append(f"[a{i}in]atrim=start={ra:.3f}:end={rb:.3f},asetpts=PTS-STARTPTS,"
+                     f"afade=t=in:d={fade:.3f},afade=t=out:st={max(0, rb - ra - fade):.3f}:d={fade:.3f}[a{i}]")
+    parts.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
+    if mode == "fit":
+        parts.append("[vc]split=2[bg][fg];[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
+                     "boxblur=6:2,eq=brightness=-0.08,scale=1080:1920:flags=bilinear[bgb];"
+                     "[bgb][fg]overlay=(W-w)/2:(H-h)/2-120[vf]")
+        vlabel = "[vf]"
+    else:
+        vlabel = "[vc]"
+    parts.append(f"{vlabel}ass={_ff_path(ass)},format=yuv420p[vout]")
+    parts.append("[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aout]")
+    run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{m.start:.3f}", "-to", f"{m.end:.3f}",
+         "-i", src_path, "-filter_complex", ";".join(parts), "-map", "[vout]", "-map", "[aout]",
+         "-c:v", "libx264", "-preset", style.get("preset", "medium"), "-crf", "20", "-c:a", "aac", "-b:a", "160k",
+         "-ar", "48000", "-movflags", "+faststart", str(out_path)])
+    return {"engine": "clipforge", "framing": mode, "shots": n, "kept_s": round(dur, 2),
+            "cut_s": round((m.end - m.start) - dur, 2),
+            "punch_ins": sum(1 for x in shots if x.zoom > 1)}

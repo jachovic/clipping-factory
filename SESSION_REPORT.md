@@ -134,3 +134,31 @@ Crayo API calls · Telegram live messages · Whop bounties · YouTube upload · 
   - Measured: 100 worker processes, 3000 jobs in 8.6 s (~350 jobs/s), each exactly once, all 100 workers used.
 - Real Postgres bug fixed: `clips.content_hash` was VARCHAR(64) but fingerprints are 128+ chars, so the first render on a Postgres server would have failed. The column is widened, with an automatic migration for existing databases.
 - The full suite passes on PostgreSQL (115 passed), and CI now runs it on Postgres too. See SKALOWANIE.md.
+
+## Session 10 — own clip engine (ClipForge v2)
+Research (BADANIE_RYNKU.md) settled the question: paid clipping campaigns (CPM ~$1–1.5, about $7.90 per approved
+clip) pay 10–30× more per view than our own Shorts/TikTok farm (RPM $0.03–0.10). YouTube also demonetises
+mass-produced AI content. So the investment goes into clip quality (retention → views → campaign payouts).
+A "campaign reels" (slideshow/UGC) module comes next.
+
+New package `factory/engine/`:
+- `cuts.py`: jump-cut planner from Whisper word timestamps (pauses > 0.35 s and filler sounds removed; relaxes
+  itself to respect the campaign minimum duration; at most 40 shots).
+- `framing.py`: per-shot face tracking (Haar), hold-steady smoothing, punch-in 1.12× on alternate shots. Two
+  speakers or no face → safe blurred fit.
+- `captions.py`: animated 1–3 word groups (pop-in), active word highlight + scale, emphasis colour for
+  numbers/money/charged words, hook title with fade, ASS progress bar (animated `\clip`).
+- `render.py`: single FFmpeg filter_complex pass (split/trim/atrim/concat + framing + blur fit + ASS + loudnorm).
+  Returns edit facts stored in `clip.moment_breakdown["edit"]`.
+
+Integration:
+- `production.choose_engine()`:
+  - `CLIP_ENGINE` override first;
+  - then the concluded test (`pref_engine`);
+  - then a 50/50 split while the "engine" experiment runs;
+  - otherwise ClipForge.
+- Any ClipForge exception falls back to the v1 render, and an audit entry is written.
+- `growth.ENGINE_EXPERIMENT` is seeded on new installs and by the next growth review on existing ones.
+
+Tests: `tests/test_engine.py` (9 tests: cuts, min duration, retiming, captions, framing incl. 2-person fallback,
+full render, routing, produce + fallback).

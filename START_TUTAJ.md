@@ -135,6 +135,18 @@ Fabryka sama: zwiększa liczbę kampanii wraz z liczbą kont, odkłada kampanie,
 wyświetleń, brak materiału przez 3 dni, koniec budżetu), uczy się na Twoich wynikach i przydziela najlepsze konta do
 najlepiej płacących kampanii. Strażnik pisze na Telegram, gdy coś przestaje działać (np. zmiana strony marketplace).
 
+## Silnik klipów ClipForge (nic nie musisz robić)
+Klipy robi teraz nasz własny silnik **ClipForge**:
+- wycina ciszę i „yyy”;
+- kadr podąża za mówiącym, z przybliżeniami;
+- napisy są animowane słowo po słowie, z kolorowymi słowami kluczowymi;
+- na górze jest hak, na dole pasek postępu.
+
+Fabryka sama porównuje go ze starym silnikiem (test A/B, ok. 12 publikacji na stronę) i zostawia ten, który ma
+więcej wyświetleń. Jeśli coś pójdzie nie tak, klip i tak powstanie starym silnikiem. Wymuszenie:
+- `CLIP_ENGINE=v1` w `.env` — stary silnik;
+- `CLIP_ENGINE=v2` — nowy silnik.
+
 ## Raporty i sterowanie
 - Raport dzienny o 8:00, tygodniowy w poniedziałek, miesięczny 1. dnia miesiąca (Telegram).
 - Telegram: `/zadania` (5 najcenniejszych rzeczy teraz), `/status`, `/report`, `/siec`, `/konta_nowe`, `/pause`,

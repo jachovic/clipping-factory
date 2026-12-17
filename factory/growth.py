@@ -77,6 +77,9 @@ def evaluate_experiments(s: Session, b: dict[str, dict[str, Any]]) -> None:
 
 
 def growth_review(s: Session) -> dict[str, Any]:
+    if s.scalar(select(Experiment.id).where(Experiment.variable == "engine")) is None:
+        s.add(Experiment(**ENGINE_EXPERIMENT))      # existing installs get the engine A/B test too
+        s.flush()
     b = breakdowns(s)
     evaluate_experiments(s, b)
     recs = recommendations(b)
@@ -84,8 +87,15 @@ def growth_review(s: Session) -> dict[str, Any]:
     return {"recommendations": recs}
 
 
+ENGINE_EXPERIMENT = dict(
+    hypothesis="ClipForge (jump cuts, per-shot framing, animated captions) gets more median views than the v1 render.",
+    variable="engine", arms={"clipforge": "ClipForge v2", "local": "v1 render"}, min_sample_per_arm=12)
+
+
 def seed_experiments(s: Session) -> None:
-    if s.scalar(select(Experiment)) is None:
+    if s.scalar(select(Experiment.id).where(Experiment.variable == "engine")) is None:
+        s.add(Experiment(**ENGINE_EXPERIMENT))
+    if s.scalar(select(Experiment.id).where(Experiment.variable != "engine")) is None:
         s.add(Experiment(hypothesis="Clips of 20-35s get higher median views than 50s+ clips on TikTok/Shorts.",
                          variable="duration", arms={"20-35s": "short", "50s+": "long"}, min_sample_per_arm=10))
         s.add(Experiment(hypothesis="Opening hooks phrased as a question outperform statements.",
