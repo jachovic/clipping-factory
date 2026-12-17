@@ -440,7 +440,16 @@ def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: in
     used = [(a, b) for a, b in s.execute(select(Clip.start_s, Clip.end_s).where(
         Clip.source_id == src.id, Clip.status != "failed", Clip.start_s.is_not(None),
         Clip.end_s.is_not(None)))] if skip_used else []
-    if ai_rank.enabled():
+    from .engine import music
+    words = src.transcript.get("words") or []
+    mode = ((campaign.raw or {}).get("source_mode") if campaign else None) or os.environ.get("CLIP_SOURCE_MODE") \
+        or music.source_mode(campaign, words, src.duration_s or 0)
+    if mode in ("music", "action"):
+        # songs, performances, gameplay: cut on the beat/action, not on sentences (whisper on music is guesswork)
+        lo = max(10.0, (campaign.min_duration_s or 0) if campaign else 0)
+        hi = min(45.0, (campaign.max_duration_s or 45.0) if campaign else 45.0)
+        moments = music.detect(src.path, campaign, words, mode, n, lo, max(lo, hi), exclude=used)
+    elif ai_rank.enabled():
         candidates = detect_moments(src, campaign, n=ai_rank.MAX_CANDIDATES, prefs=learned_prefs(s), exclude=used)
         moments = ai_rank.rerank(s, campaign, candidates, n)
     else:
@@ -456,7 +465,8 @@ def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: in
                     hook=m.hook, text=m.text, variant=variant, status="in_production")
         s.add(clip)
         s.flush()
-        clip.engine = "clipforge" if logo else choose_engine(s, clip.id)    # only ClipForge can overlay a logo
+        # only ClipForge can overlay a logo or cut on beats; non-speech clips stay out of the engine experiment
+        clip.engine = "clipforge" if logo or mode != "speech" else choose_engine(s, clip.id)
         s.commit()          # release the SQLite write lock before the long render (other lanes keep writing)
         out = settings.data_dir / "clips" / f"c{clip.campaign_id or 0}" / f"clip{clip.id}_{variant}.mp4"
         try:

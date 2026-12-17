@@ -47,7 +47,13 @@ def render_v2(src_path: str, m: Moment, out_path: Path, *, hook: bool = True,
     if v is None:
         raise RuntimeError("source has no video stream")
     w, h = int(v["width"]), int(v["height"])
-    if style.get("jump_cuts", os.environ.get("CLIP_JUMP_CUTS", "1") != "0"):
+    src_mode = (m.breakdown or {}).get("mode", "speech")
+    if src_mode in ("music", "action"):
+        # one continuous take of the audio; the picture changes on bar lines (music) or every few seconds (action)
+        from .music import bar_shots
+        segs = bar_shots(m)
+        spoken = [x for x in m.words if x["e"] > m.start and x["s"] < m.end]
+    elif style.get("jump_cuts", os.environ.get("CLIP_JUMP_CUTS", "1") != "0"):
         segs, spoken = plan_cuts(m.words, m.start, m.end, max_gap=float(style.get("max_gap", 0.35)),
                                  min_duration=float(style.get("min_duration", 0)))
         if len(segs) > 1 and style.get("snap_cuts", True):
@@ -66,15 +72,23 @@ def render_v2(src_path: str, m: Moment, out_path: Path, *, hook: bool = True,
     n = len(shots)
     fit_w = 1080
     fit_h = _even(1080 * h / w)
-    parts = [f"[0:v]split={n}" + "".join(f"[v{i}in]" for i in range(n)) if n > 1 else "[0:v]null[v0in]",
-             f"[0:a]asplit={n}" + "".join(f"[a{i}in]" for i in range(n)) if n > 1 else "[0:a]anull[a0in]"]
+    continuous = src_mode in ("music", "action")
+    parts = [f"[0:v]split={n}" + "".join(f"[v{i}in]" for i in range(n)) if n > 1 else "[0:v]null[v0in]"]
+    if not continuous:
+        parts.append(f"[0:a]asplit={n}" + "".join(f"[a{i}in]" for i in range(n)) if n > 1 else "[0:a]anull[a0in]")
     for i, sh in enumerate(shots):
         ra, rb = sh.start - m.start, sh.end - m.start
         parts.append(_shot_video(i, sh, ra, rb, mode, w, h, fit_w, fit_h))
+        if continuous:
+            continue
         fade = min(0.02, (rb - ra) / 4)
         parts.append(f"[a{i}in]atrim=start={ra:.3f}:end={rb:.3f},asetpts=PTS-STARTPTS,"
                      f"afade=t=in:d={fade:.3f},afade=t=out:st={max(0, rb - ra - fade):.3f}:d={fade:.3f}[a{i}]")
-    parts.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
+    if continuous:      # the song never skips: video shots are concatenated, the audio is the untouched take
+        parts.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vc]")
+        parts.append(f"[0:a]atrim=end={dur:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={max(0, dur - 0.4):.3f}:d=0.4[ac]")
+    else:
+        parts.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
     if mode == "fit":
         parts.append("[vc]split=2[bg][fg];[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
                      "boxblur=6:2,eq=brightness=-0.08,scale=1080:1920:flags=bilinear[bgb];"
@@ -97,4 +111,5 @@ def render_v2(src_path: str, m: Moment, out_path: Path, *, hook: bool = True,
             "cut_s": round((m.end - m.start) - dur, 2),
             "punch_ins": sum(1 for x in shots if x.zoom > 1),
             "words_per_s": round(len(words) / dur, 2) if dur else 0.0,
-            "pans": sum(1 for x in shots if len(x.track) > 1), "logo": bool(style.get("logo"))}
+            "pans": sum(1 for x in shots if len(x.track) > 1), "logo": bool(style.get("logo")),
+            "mode": src_mode, "bpm": (m.breakdown or {}).get("bpm", 0)}

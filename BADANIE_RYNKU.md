@@ -76,6 +76,14 @@ Poprawki (sesja 10b):
 - Tempo montażu (słowa/s, % wyciętego czasu) jest analizowane w raportach wzrostu.
 - ClipForge renderuje szybciej niż v1: 8 s wobec 10,6 s na tym samym fragmencie.
 
+## Klipy bez mowy: muzyka, występy, gry (sesja 13)
+W aktywnej bazie (109 kampanii) jest 21 kampanii muzycznych, 9 z gier i 2 „Sound Campaign”. Cięcie na zdaniach się
+do nich nie nadaje (Whisper na muzyce zgaduje słowa), więc ClipForge ma osobny tryb:
+- wykrywa drop/refren z głośności, „gęstości” dźwięku i skoku energii;
+- śledzi rytm (BPM z autokorelacji uderzeń basu) z dokładnością ~16 ms;
+- klip zaczyna się uderzenie przed dropem i kończy na końcu taktu, ujęcia zmieniają się co 2 takty;
+- dźwięk jest jednym ciągłym fragmentem, a QC sprawdza, czy cięcia leżą na takcie (`cut_on_beat`).
+
 ## Moduł rolek marek (sesja 11)
 Zbudowany (`factory/reels/`). Fabryka bierze teraz kampanie „slideshows”, „ugc-faceless” i „logo”.
 W bieżącej bazie to 17 kampanii, które wcześniej były pomijane.

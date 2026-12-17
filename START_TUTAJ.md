@@ -147,6 +147,17 @@ więcej wyświetleń. Jeśli coś pójdzie nie tak, klip i tak powstanie starym 
 - `CLIP_ENGINE=v1` w `.env` — stary silnik;
 - `CLIP_ENGINE=v2` — nowy silnik.
 
+### Klipy z muzyki, występów i gier (nic nie musisz robić)
+Przy kampaniach muzycznych (np. nowa piosenka, koncert) i kampaniach z gier ClipForge nie szuka zdań, tylko:
+- znajduje refren/„drop” (najgłośniejszy, najbardziej intensywny fragment);
+- liczy tempo (BPM) i zaczyna klip jedno uderzenie przed dropem, a kończy równo na końcu taktu;
+- zmienia ujęcie co 2 takty (w grach co ~3 s), ale **dźwięk leci w całości** — piosenka nigdy nie „przeskakuje”;
+- nie wstawia zgadywanego tekstu piosenki; słowa pokazuje tylko, gdy rozpoznanie jest pewne;
+- na górze wyświetla nazwę utworu/artysty z kampanii.
+
+Tryb wybiera się sam (po kategorii kampanii i ilości mowy). Jeśli się pomyli, w panelu przy zasadach kampanii
+wybierz z listy: **auto / mowa / muzyka / akcja-gra** i kliknij „Zapisz zasady”.
+
 ## Pełne briefy kampanii (prawie nic nie musisz robić)
 Co 6 godzin, a od razu po wyborze nowej kampanii, fabryka czyta **cały publiczny brief**:
 - opis kampanii;

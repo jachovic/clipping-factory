@@ -127,6 +127,7 @@ def run_qc(s: Session, clip: Clip, *, account_id: int | None = None) -> dict[str
     except OSError:
         ass = ""
     reel = clip.engine == "reels"
+    non_speech = (clip.moment_breakdown or {}).get("mode") in ("music", "action")
     if reel:   # brand reels: on-screen text per slide, an honest script, enough slides
         from .reels.script import ReelScript, Slide, campaign_facts, honesty_issues
         slides = (clip.moment_breakdown or {}).get("script") or []
@@ -140,7 +141,8 @@ def run_qc(s: Session, clip: Clip, *, account_id: int | None = None) -> dict[str
         events = []
     else:
         events = re.findall(r"Dialogue: 0,([\d:.]+),([\d:.]+),Cap", ass)
-        add("captions_present", bool(events), 20, f"{len(events)} caption events")
+        if not non_speech:   # a song/gameplay clip has no speech to caption (only confident lyrics are shown)
+            add("captions_present", bool(events), 20, f"{len(events)} caption events")
     if words and events:
         low_conf = sum(1 for x in words if x.get("p", 1) < 0.5) / len(words)
         add("caption_accuracy", low_conf < 0.15, 10, f"{low_conf:.0%} low-confidence words")
@@ -156,9 +158,16 @@ def run_qc(s: Session, clip: Clip, *, account_id: int | None = None) -> dict[str
     # --- content integrity
     first = (words[0]["w"] if words else "").lower().strip(",.")
     last = words[-1]["w"] if words else ""
-    if not reel:       # cut-from-a-source checks; a reel is written, not cut
+    if not reel and not non_speech:   # cut-from-a-source checks; a reel is written, not cut
         add("starts_clean", first not in {"and", "but", "so", "or", "because", "which"}, 5, f"starts with '{first}'")
         add("ends_on_sentence", bool(re.search(r"[.!?…]$", last)), 8, f"ends with '{last}'")
+    if non_speech:     # music/action: the cut must land on the musical structure, not mid-phrase
+        mb = clip.moment_breakdown or {}
+        grid = mb.get("beats") or []
+        on_grid = not grid or (abs(grid[0] - (clip.start_s or 0)) < 0.06 and abs(grid[-1] - (clip.end_s or 0)) < 0.06)
+        add("cut_on_beat", mb.get("mode") == "action" or on_grid, 8,
+            f"{mb.get('bpm', 0)} BPM, {len(grid)} beats" if grid else "no steady beat found")
+    if not reel:
         add("moment_quality", (clip.moment_score or 0) >= 35, 10, f"moment score {clip.moment_score}")
 
     if campaign is not None and ((campaign.raw or {}).get("requirements") or {}).get("logo_required"):

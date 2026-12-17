@@ -84,9 +84,21 @@ def _rules_row(c) -> str:
             f"<input name=max_s value='{_esc(c.max_duration_s or '')}' placeholder='max s' size=4>"
             f"<input name=window value='{_esc(fmt_window((c.raw or {}).get('source_window')))}' "
             f"placeholder='fragment: np. 2:56:29-' size=14 title='Dozwolony fragment materiału (od-do); puste = cały'>"
+            + _mode_select(c) +
             f"<label><input type=checkbox name=rules_ok value=1 {'checked' if c.brief_complete else ''}> Przeczytałem zasady</label>"
             f"<button>Zapisz zasady</button></form>"
             + _brief_block(c) + "</td></tr>")
+
+
+SOURCE_MODES = {"": "tryb: auto", "speech": "🗣 mowa (cięcia na zdaniach)",
+                "music": "🎵 muzyka (cięcia na takcie)", "action": "🎮 akcja/gra (bez mowy)"}
+
+
+def _mode_select(c) -> str:
+    cur = (c.raw or {}).get("source_mode") or ""
+    opts = "".join(f"<option value='{k}' {'selected' if k == cur else ''}>{v}</option>" for k, v in SOURCE_MODES.items())
+    return (f"<select name=source_mode title='Jak ciąć materiał: auto wybiera po kategorii kampanii i ilości mowy'>"
+            f"{opts}</select>")
 
 
 REQ_LABELS = {"face_on_camera": "🙂 wymaga twarzy (pomijamy)", "logo_required": "🏷 logo marki",
@@ -495,7 +507,8 @@ async def campaign_rules(campaign_id: int, request: Request, _: None = Depends(_
         c.min_duration_s, c.max_duration_s = num("min_s"), num("max_s")
         from ..campaigns import parse_window
         win = parse_window(str(form.get("window", "")))
-        c.raw = {**(c.raw or {}), "source_window": win}
+        mode = str(form.get("source_mode", ""))
+        c.raw = {**(c.raw or {}), "source_window": win, "source_mode": mode if mode in SOURCE_MODES else ""}
         fetched = 0
         if form.get("rules_ok"):
             if not c.brief_complete:   # first confirmation: fetch direct-download footage linked in the brief

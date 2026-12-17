@@ -312,3 +312,51 @@ They are covered by mocked tests and work on the owner's PC.
 - QC logo test in `tests/test_reels.py`.
 - conftest now clears the inbox between tests.
 - Full suite: 148 passed.
+
+## Session 13: ClipForge for sources without speech (music, performances, gameplay)
+
+### Why
+The active base has 21 Music, 9 Gaming and 2 Sound campaigns. Sentence-based moment detection fails on them:
+whisper hallucinates lyrics, and jump cuts chop the song.
+
+### `factory/engine/music.py`
+- `analyze`: one streamed ffmpeg pass at 11 kHz. Produces RMS, full-band spectral flux and low-band (<200 Hz)
+  flux. A 60 s track takes ~0.5 s.
+- `beats`:
+  - kick/bass-weighted onset envelope, detrended;
+  - autocorrelation tempo in the 70–180 BPM range, preferring the 90–160 BPM octave;
+  - parabolic sub-frame period, comb phase search, per-beat snapping;
+  - onset-lag correction (flux peaks ~0.7 window before the audible hit).
+  - Synthetic 120 BPM track: 119.8 BPM, beat error max 16 ms, mean 7 ms.
+- `score_windows`: music = body + hook + 1.2·drop + 0.4·busy; action weights busy and loud.
+- `snap_to_beats`: starts one beat before the drop (pickup), ends on a bar line.
+- `detect`: builds Moments with mode, bpm and beats. Lyrics are kept only when mean word confidence is ≥ 0.6.
+  The title comes from the campaign name.
+- `source_mode`: music/action/speech from the campaign category or name and words per minute.
+  - Override per campaign with `raw.source_mode` (dashboard select next to the rules form).
+  - Global override with `CLIP_SOURCE_MODE`.
+- `bar_shots`: contiguous shots every 2 bars, or every 3 s for action.
+
+### Integration
+- `produce_local` routes music and action sources to `music.detect`:
+  - length is 10–45 s within the campaign limits;
+  - clips are always rendered by ClipForge and stay out of the engine A/B test.
+- `render_v2` in music/action mode:
+  - bar shots are video-only concat;
+  - audio is one continuous take with a 0.4 s fade-out;
+  - no jump cuts;
+  - edit facts include mode and bpm.
+- QC:
+  - `captions_present`, `starts_clean` and `ends_on_sentence` are skipped for non-speech clips;
+  - new `cut_on_beat` check (music).
+
+### Tests
+- `tests/test_music.py`: 5 tests on a synthetic 60 s track with a drop at 30–50 s:
+  - tempo and phase;
+  - drop found and snapped to bars;
+  - source mode;
+  - continuous-audio render;
+  - end-to-end produce plus QC.
+- Dashboard test covers the source-mode select.
+- Full suite: 153 passed.
+

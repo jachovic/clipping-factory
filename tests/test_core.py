@@ -414,12 +414,13 @@ def test_campaign_rules_form_updates_captions_and_approves(s):
     client = TestClient(app)
     assert "Przeczytałem zasady" in client.get("/s/setup").text
     r = client.post(f"/campaign-rules/{c.id}", data={"hashtags": "brandx, #clip", "mentions": "brand",
-                                                    "max_s": "45", "rules_ok": "1"}, follow_redirects=False)
+                                                    "max_s": "45", "rules_ok": "1", "source_mode": "music"},
+                    follow_redirects=False)
     assert r.status_code == 303
     s.expire_all()
     c2 = s.get(Campaign, c.id)
     assert c2.required_hashtags == ["#brandx", "#clip"] and c2.required_tags == ["@brand"]
-    assert c2.max_duration_s == 45 and c2.brief_complete
+    assert c2.max_duration_s == 45 and c2.brief_complete and c2.raw["source_mode"] == "music"
     assert is_approved(s, "publish_unclear_rules", f"campaign {c.id} rules")
     assert s.get(Submission, subs[0].id).status == "planned"   # broken clip is held back, not published
 
