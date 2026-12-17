@@ -477,13 +477,23 @@ def profitability(s: Session, c: Campaign, clips: int = 6, cost_per_clip: float 
 
 
 # ------------------------------------------------------------------ scoring
-# Content types this factory can produce. UGC (filming yourself) and slideshows are out of scope.
-PRODUCIBLE_TYPES = {"clipping"}
+# Content types this factory can produce: clipping (ClipForge), brand reels (slideshows / faceless, reels module)
+# and logo campaigns (ClipForge overlays the logo). UGC that needs a real person on camera is out of scope.
+REEL_TYPES = {"slideshows", "ugc-faceless"}
+PRODUCIBLE_TYPES = {"clipping", "logo"} | REEL_TYPES
 
 
 def producible(c: Campaign) -> bool:
     types = (c.raw or {}).get("content_types")
     return True if not types else bool(PRODUCIBLE_TYPES & set(types))
+
+
+def reel_mode(c: Campaign) -> str:
+    """'reels' = brand-reel campaign (no clipping), 'mixed' = clipping + reels accepted, '' = clipping only."""
+    types = set((c.raw or {}).get("content_types") or [])
+    if not types & REEL_TYPES:
+        return ""
+    return "mixed" if types & {"clipping", "logo"} else "reels"
 
 
 def score_campaign(s: Session, c: Campaign, accounts: list[SocialAccount]) -> tuple[float, dict[str, float]]:
@@ -529,7 +539,9 @@ def score_campaign(s: Session, c: Campaign, accounts: list[SocialAccount]) -> tu
         b["cap"] = 3.0
     # 6. production difficulty (10): plain clipping is easiest for us
     text = f"{c.name} {c.description} {c.category}".lower()
-    if "ugc" in text or "testimonial" in text:
+    if reel_mode(c) == "reels":
+        b["difficulty"] = 7.0          # reels module: needs brand assets + product facts, no source footage
+    elif "ugc" in text or "testimonial" in text:
         b["difficulty"] = 2.0
     elif "logo" in text or "edit" in text:
         b["difficulty"] = 6.0

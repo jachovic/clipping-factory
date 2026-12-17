@@ -25,6 +25,10 @@ from .production import ingest_source
 MAX_SELECTED = 4          # campaigns we actively produce for at once (scale after the first loop works)
 INBOX = settings.data_dir / "inbox"
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aac", ".ogg"}
+LOGO_NAMES = {"logo.png", "logo.webp", "logo.jpg", "logo.jpeg"}
+REELS_PER_BATCH = 3
 
 
 # ------------------------------------------------------------------ handlers
@@ -114,8 +118,11 @@ def h_select(s: Session, job: Job) -> dict:
         notify(s, "new_campaign", f"Selected campaign {row.id}: {row.name} ({row.marketplace}, {camp.fmt_rate(row)}).\n"
                                   f"1) Join it: {row.url}\n"
                                   + (f"Footage named in the brief: {', '.join(row.source_links[:5])}\n" if row.source_links else "")
-                                  + f"2) Put the official source video(s) from its brief into "
-                                  f"data/inbox/{row.id}/ (or /source {row.id} <direct-url>).")
+                                  + (f"2) Rolki marki: wrzuć do data/inbox/{row.id}/ zdjęcia/b-roll z pakietu marki "
+                                     "(opcjonalnie logo.png, dźwięk kampanii .mp3 i FAKTY.txt z faktami o produkcie)."
+                                     if camp.reel_mode(row) == "reels" else
+                                     f"2) Put the official source video(s) from its brief into "
+                                     f"data/inbox/{row.id}/ (or /source {row.id} <direct-url>)."))
     return {"selected": [c.id for c in picked], "retired": retired, "capacity": capacity}
 
 
@@ -131,13 +138,19 @@ def h_inbox(s: Session, job: Job) -> dict:
         c = s.get(Campaign, int(d.name))
         if c is None:
             continue
+        reels = camp.reel_mode(c)
         for f in sorted(d.iterdir()):
-            if f.suffix.lower() not in VIDEO_EXT or f.name.startswith("."):
+            ext = f.suffix.lower()
+            if f.name.startswith(".") or f.name.lower() in LOGO_NAMES or not f.is_file():
+                continue                        # logo.png stays in place: it is an overlay, not a source
+            kind = "video" if ext in VIDEO_EXT else "image" if ext in IMAGE_EXT else "sound" if ext in AUDIO_EXT \
+                else None
+            if kind is None:
                 continue
             rights = (d / "RIGHTS.txt").read_text().strip() if (d / "RIGHTS.txt").exists() else \
                 f"Official source material from campaign brief {c.url}, supplied by operator for this campaign."
             try:
-                src = ingest_source(s, f, rights=rights, campaign_id=c.id)
+                src = ingest_source(s, f, rights=rights, campaign_id=c.id, kind=kind)
             except Exception as e:  # noqa: BLE001 - one bad file must not block the rest of the inbox
                 bad = d / "odrzucone"
                 bad.mkdir(exist_ok=True)
@@ -158,8 +171,13 @@ def h_inbox(s: Session, job: Job) -> dict:
                 k += 1
             f.rename(target)
             src.path = str(target)
-            enqueue(s, "produce_clip", {"campaign_id": c.id, "source_id": src.id, "n": clips_for_source(s, c, src)},
-                    dedupe_key=f"produce:{c.id}:{src.id}")
+            if kind == "video" and reels != "reels":
+                enqueue(s, "produce_clip", {"campaign_id": c.id, "source_id": src.id,
+                                            "n": clips_for_source(s, c, src)}, dedupe_key=f"produce:{c.id}:{src.id}")
+            elif kind in ("image", "video") and reels:
+                # one batch of reels per drop of brand assets (several files dropped together -> one job)
+                enqueue(s, "produce_reel", {"campaign_id": c.id, "n": REELS_PER_BATCH},
+                        dedupe_key=f"reel:{c.id}:{now():%Y%m%d%H}")
             n += 1
     return {"ingested": n}
 
@@ -239,6 +257,15 @@ def h_produce(s: Session, job: Job) -> dict:
     return pipeline.produce(s, p["campaign_id"], p["source_id"], p.get("n", 2), local_only=p.get("local", False))
 
 
+def h_produce_reel(s: Session, job: Job) -> dict:
+    """Brand reels (slideshow/faceless) — same publish-backlog guard as clips."""
+    from .ops import RetryLater
+    backlog = s.scalar(select(func.count()).select_from(Submission).where(Submission.status == "ready_to_publish")) or 0
+    if backlog >= publish_backlog_limit(s):
+        raise RetryLater("publish backlog full", dt.timedelta(hours=2))
+    return pipeline.produce_reels(s, job.payload["campaign_id"], job.payload.get("n", REELS_PER_BATCH))
+
+
 def expire_stale_posts(s: Session, days: int = 5) -> int:
     n = 0
     for sub in s.scalars(select(Submission).where(Submission.status == "ready_to_publish",
@@ -298,6 +325,7 @@ def h_backup(s: Session, job: Job) -> dict:
 
 
 HANDLERS = {"discover": h_discover, "select": h_select, "inbox": h_inbox, "produce_clip": h_produce,
+            "produce_reel": h_produce_reel,
             "publish": h_publish, "submit": h_submit, "deadlines": h_deadlines, "metrics": h_metrics,
             "daily_report": h_report, "integrations": h_integrations, "growth": h_growth, "backup": h_backup,
             "fetch_source": h_fetch_source}

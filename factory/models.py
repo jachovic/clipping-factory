@@ -115,6 +115,7 @@ class SourceAsset(Base):
     path: Mapped[str] = mapped_column(Text)
     origin_url: Mapped[str] = mapped_column(Text, default="")
     rights: Mapped[str] = mapped_column(Text)     # REQUIRED: why we may use this file
+    kind: Mapped[str] = mapped_column(String(16), default="video")   # video | image | sound (reels assets)
     sha256: Mapped[str] = mapped_column(String(64), default="")
     duration_s: Mapped[float | None] = mapped_column(Float, nullable=True)
     transcript: Mapped[dict[str, Any]] = mapped_column(default=dict)

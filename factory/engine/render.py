@@ -82,14 +82,19 @@ def render_v2(src_path: str, m: Moment, out_path: Path, *, hook: bool = True,
         vlabel = "[vf]"
     else:
         vlabel = "[vc]"
+    extra_inputs: list[str] = []
+    if style.get("logo"):            # campaign logo, bottom-right above the platform UI
+        extra_inputs = ["-i", str(style["logo"])]
+        parts.append(f"[1:v]scale=220:-1[lg];{vlabel}[lg]overlay=W-w-40:H-h-260[vlg]")
+        vlabel = "[vlg]"
     parts.append(f"{vlabel}ass={_ff_path(ass)},format=yuv420p[vout]")
     parts.append("[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aout]")
     run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{m.start:.3f}", "-to", f"{m.end:.3f}",
-         "-i", src_path, "-filter_complex", ";".join(parts), "-map", "[vout]", "-map", "[aout]",
+         "-i", src_path, *extra_inputs, "-filter_complex", ";".join(parts), "-map", "[vout]", "-map", "[aout]",
          "-c:v", "libx264", "-preset", style.get("preset", "medium"), "-crf", "20", "-c:a", "aac", "-b:a", "160k",
          "-ar", "48000", "-movflags", "+faststart", str(out_path)])
     return {"engine": "clipforge", "framing": mode, "shots": n, "kept_s": round(dur, 2),
             "cut_s": round((m.end - m.start) - dur, 2),
             "punch_ins": sum(1 for x in shots if x.zoom > 1),
             "words_per_s": round(len(words) / dur, 2) if dur else 0.0,
-            "pans": sum(1 for x in shots if len(x.track) > 1)}
+            "pans": sum(1 for x in shots if len(x.track) > 1), "logo": bool(style.get("logo"))}

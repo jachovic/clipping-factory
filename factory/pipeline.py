@@ -89,19 +89,76 @@ def produce(s: Session, campaign_id: int, source_id: int, n: int = 2, local_only
     else:
         audit(s, "production", "engine_local", "campaign", c.id, reason=why)
         clips = production.produce_local(s, src, c, n=n)
+    return {"clips": qc_and_plan(s, c, clips)}
+
+
+def qc_and_plan(s: Session, c: Campaign, clips: list[Clip], ad_disclosure: bool = False) -> list[dict[str, Any]]:
+    """Caption, QC and (when approved) plan submissions for freshly produced clips/reels."""
     results = []
     for clip in clips:
         if clip.status == "failed":
             results.append({"clip": clip.id, "status": "failed"})
             continue
         clip.caption = qc.build_caption(clip, c)
+        if ad_disclosure and "#ad" not in clip.caption.lower().split():
+            clip.caption += "\n#ad"          # brand promotion: always disclosed, even if the brief forgets to ask
         report = qc.run_qc(s, clip)
         audit(s, "qc", f"qc_{report['decision']}", "clip", clip.id, score=report["score"],
               failures=report["mandatory_failures"])
         results.append({"clip": clip.id, "qc": report["score"], "decision": report["decision"]})
         if clip.status == "qc_approved":
             plan_submissions(s, clip)
-    return {"clips": results}
+    return results
+
+
+def produce_reels(s: Session, campaign_id: int, n: int = 3) -> dict[str, Any]:
+    """Faceless/slideshow reels for a brand campaign from its own assets (images, b-roll, sound, logo)."""
+    from .reels import render as reel_render
+    from .reels.script import brand_handle, make_scripts
+    c = s.get(Campaign, campaign_id)
+    if c is None or c.status != "active":
+        return {"skipped": f"campaign {c.status if c else 'missing'}"}
+    assets = list(s.scalars(select(SourceAsset).where(SourceAsset.campaign_id == c.id,
+                                                      SourceAsset.kind.in_(["image", "video"]))
+                            .order_by(SourceAsset.id)))
+    sounds = list(s.scalars(select(SourceAsset).where(SourceAsset.campaign_id == c.id, SourceAsset.kind == "sound")))
+    if not assets:
+        return {"skipped": "no brand assets in the inbox yet"}
+    done = s.scalar(select(func.count()).select_from(Clip).where(Clip.campaign_id == c.id,
+                                                                 Clip.engine == "reels")) or 0
+    scripts = make_scripts(s, c, n, seed=done)
+    if not scripts:
+        notify(s, "production_failed", f"Kampania #{c.id} ({c.name[:40]}): za mało faktów o produkcie, żeby uczciwie "
+                                       f"napisać rolki. Wklej fakty z briefu/pakietu marki do data/inbox/{c.id}/FAKTY.txt "
+                                       "(jeden na linię) albo dodaj klucz ANTHROPIC_API_KEY.")
+        return {"skipped": "not enough product facts"}
+    logo = production.campaign_logo(c.id)
+    handle = brand_handle(c.description or "")
+    min_dur = (c.min_duration_s or 0) + 0.5 if c.min_duration_s else 8.0
+    clips = []
+    for k, sc in enumerate(scripts):
+        rot = (done + k) % len(assets)              # each reel opens on a different asset
+        files = [a.path for a in assets[rot:] + assets[:rot]]
+        clip = Clip(campaign_id=c.id, source_id=assets[rot].id, engine="reels", hook=sc.hook, text=sc.full_text(),
+                    variant=f"reel_{sc.fmt}"[:64], status="in_production")
+        s.add(clip)
+        s.commit()
+        out = settings.data_dir / "clips" / f"c{c.id}" / f"reel{clip.id}.mp4"
+        try:
+            info = reel_render.render_reel(sc, files, out, sound=sounds[0].path if sounds else None,
+                                           logo=str(logo) if logo else None, handle=handle, min_duration=min_dur)
+            clip.path, clip.end_s = str(out), info["duration_s"]
+            clip.content_hash = production.visual_fingerprint(out)
+            clip.moment_breakdown = {"reel": info, "script": [vars(x) for x in sc.slides]}
+            clip.status = "rendered"
+            words = [{"w": w, "p": 1.0} for w in sc.full_text().split()]
+            clip.qc_report = {"words": words}
+        except Exception as e:  # noqa: BLE001
+            clip.status, clip.qc_report = "failed", {"error": str(e)[:500]}
+            audit(s, "reels", "render_failed", "clip", clip.id, level="warning", error=str(e)[:300])
+        s.commit()
+        clips.append(clip)
+    return {"reels": qc_and_plan(s, c, clips, ad_disclosure=True)}
 
 
 def produce_crayo(s: Session, c: Campaign, src: SourceAsset, n: int) -> list[Clip]:
@@ -391,6 +448,10 @@ def publish(s: Session, submission_id: int) -> dict[str, Any]:
                 + f"Caption (copy):\n{sub.caption}\n\nPo wrzuceniu wklej tu po prostu link do posta"
                 + (" (albo nic — konto jest podłączone, fabryka sama znajdzie post)" if _connected(a) else "")
                 + f".\n(ręcznie: /posted {sub.id} <link>)")
+        carousel = ((clip.moment_breakdown or {}).get("reel") or {}).get("carousel") or []
+        if carousel:
+            text += (f"\nRolka marki: możesz też wrzucić ją jako karuzelę zdjęć ({len(carousel)} slajdów PNG): "
+                     f"{Path(carousel[0]).parent}")
         from .notify import telegram_send_video
         if not telegram_send_video(Path(clip.path), text):
             notify(s, "publish_task", text + f"\nFile: {clip.path}")

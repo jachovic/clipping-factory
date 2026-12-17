@@ -44,7 +44,7 @@ def sha256_file(path: str | Path) -> str:
 
 # ------------------------------------------------------------------- ingest
 def ingest_source(s: Session, path: str | Path, rights: str, campaign_id: int | None = None,
-                  origin_url: str = "") -> SourceAsset:
+                  origin_url: str = "", kind: str = "video") -> SourceAsset:
     """Register a source file. `rights` is mandatory: who granted use, and where (e.g. campaign brief URL)."""
     if not rights or len(rights.strip()) < 10:
         raise ValueError("A usage-rights note is required for every source file (e.g. 'Provided in campaign "
@@ -55,8 +55,12 @@ def ingest_source(s: Session, path: str | Path, rights: str, campaign_id: int | 
     existing = s.query(SourceAsset).filter_by(sha256=digest, campaign_id=campaign_id).first()
     if existing:
         return existing
+    try:
+        duration = float(info["format"].get("duration", 0) or 0)
+    except ValueError:              # still images report "N/A"
+        duration = 0.0
     src = SourceAsset(campaign_id=campaign_id, path=str(p), origin_url=origin_url, rights=rights.strip(),
-                      sha256=digest, duration_s=float(info["format"].get("duration", 0)))
+                      sha256=digest, duration_s=duration, kind=kind)
     s.add(src)
     s.flush()
     return src
@@ -399,6 +403,15 @@ def learned_prefs(s: Session) -> dict[str, str]:
     return {k: v for k in ("duration", "hook_question") if (v := get_flag(s, f"pref_{k}"))}
 
 
+LOGO_NAMES = ("logo.png", "logo.webp", "logo.jpg", "logo.jpeg")
+
+
+def campaign_logo(campaign_id: int) -> Path | None:
+    """Brand logo the campaign asks creators to show (operator drops it as data/inbox/<id>/logo.png)."""
+    d = settings.data_dir / "inbox" / str(campaign_id)
+    return next((d / n for n in LOGO_NAMES if (d / n).exists()), None)
+
+
 ENGINES = {"v1": "local", "local": "local", "v2": "clipforge", "clipforge": "clipforge"}
 
 
@@ -434,13 +447,16 @@ def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: in
         moments = detect_moments(src, campaign, n=n, prefs=learned_prefs(s), exclude=used)
     clips = []
     min_dur = (campaign.min_duration_s if campaign and campaign.min_duration_s else 7.0) + 0.5
+    logo = campaign_logo(campaign.id) if campaign else None
+    if logo:
+        style = {**(style or {}), "logo": str(logo)}
     for idx, m in enumerate(moments, 1):
         clip = Clip(campaign_id=campaign.id if campaign else None, source_id=src.id, engine="local",
                     start_s=m.start, end_s=m.end, moment_score=m.score, moment_breakdown=m.breakdown,
                     hook=m.hook, text=m.text, variant=variant, status="in_production")
         s.add(clip)
         s.flush()
-        clip.engine = choose_engine(s, clip.id)
+        clip.engine = "clipforge" if logo else choose_engine(s, clip.id)    # only ClipForge can overlay a logo
         s.commit()          # release the SQLite write lock before the long render (other lanes keep writing)
         out = settings.data_dir / "clips" / f"c{clip.campaign_id or 0}" / f"clip{clip.id}_{variant}.mp4"
         try:

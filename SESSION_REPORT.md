@@ -182,3 +182,74 @@ full render, routing, produce + fallback).
   - The dashboard clip table has an "Edit" column (shots, seconds cut, framing).
 - **Speed:** the same 24 s face clip renders in 7.9–8.7 s with ClipForge vs 10.6 s with v1 (CPU, preset medium).
 - 13 engine tests; full suite 128 passed.
+
+## Session 11 — brand reels module (`factory/reels/`)
+Opens the campaign types the factory previously skipped:
+- `slideshows` and `ugc-faceless` → reels module;
+- `logo` → ClipForge logo overlay.
+
+In the live DB that is 4 slideshow, 11 faceless and 2 logo campaigns. Faceless/slideshow pays about the same
+CPM as clipping (BADANIE_RYNKU.md).
+
+### Script (`script.py`)
+- `facts_from_brief` keeps product sentences and drops creator instructions (post/tag/pay/"Make…"/"Show…").
+- Owner facts come from `data/inbox/<id>/FAKTY.txt` and come first.
+- `template_script` has three formats: listicle, did_you_know, problem_solution.
+- `ai_scripts` uses Claude (optional, same spend guard as AI ranking). It may only use brief + facts.
+- `honesty_issues` blocks:
+  - first-person experience claims (fake testimonials);
+  - hype or guarantees;
+  - any number not present in the brief or facts.
+
+### Voice (`voice.py`)
+- Piper TTS, offline. The default voice is `en_US-joe-medium` (CC0 dataset), auto-downloaded once.
+- `SAFE_VOICES` lists only commercially usable voices. Many popular Piper voices are NC-licensed.
+- `REELS_VOICE=0` disables the voice, and `PIPER_VOICE` overrides it.
+- Note: the piper-tts package is GPL-3.0. That is fine for private use; distributing the factory would trigger GPL
+  terms.
+
+### Render (`render.py`)
+- One FFmpeg pass per reel:
+  - per-slide backgrounds from brand images or b-roll, with alternating slow pans (no zoompan jitter; still images
+    never trip the freeze check);
+  - slide durations follow the voice (or reading time);
+  - the CTA is held to reach the campaign minimum duration;
+  - karaoke text (`\kf`) and the brand handle on the CTA;
+  - progress bar and logo;
+  - the campaign sound is mixed under the voice.
+- Also writes one PNG per slide for photo-carousel posts.
+
+### Integration
+- `SourceAsset.kind` (video/image/sound; additive migration).
+- `h_inbox`:
+  - routes images and b-roll of reel campaigns to the `produce_reel` job (heavy lane), one batch per drop;
+  - `logo.*` stays in place as an overlay;
+  - mixed campaigns still clip their videos.
+- `pipeline.produce_reels` → shared `qc_and_plan` (also used by clip production). `#ad` is always appended to
+  brand reels.
+- QC is reel-aware:
+  - per-slide text events;
+  - 3–9 slides;
+  - **mandatory `reel_honest_script`** (re-checks the rendered script);
+  - clip-only checks (moment score, sentence ends) are skipped.
+- `campaigns.reel_mode` (reels/mixed/'').
+- `PRODUCIBLE_TYPES` now includes `slideshows`, `ugc-faceless` and `logo`. Reel campaigns get difficulty 7.
+- ClipForge `style["logo"]`: logo campaigns always render with ClipForge.
+- Dashboard:
+  - uploads accept images, audio and logo;
+  - a "Fakty o produkcie" form writes FAKTY.txt and queues reels.
+- The Telegram publish task links the PNG carousel.
+
+### Tests
+`tests/test_reels.py` has 11 tests:
+- fact extraction and honesty;
+- owner facts;
+- reel mode;
+- render with sound/logo/carousel, audio level and no-freeze;
+- voice (local, when the model is present);
+- inbox routing;
+- end-to-end produce→QC approved with `#ad`;
+- QC rejection of a dishonest script;
+- ClipForge logo.
+
+Full suite: 139 passed (SQLite); reels/engine/scale also pass on PostgreSQL.

@@ -126,8 +126,21 @@ def run_qc(s: Session, clip: Clip, *, account_id: int | None = None) -> dict[str
         ass = open(ass_path, encoding="utf-8").read()
     except OSError:
         ass = ""
-    events = re.findall(r"Dialogue: 0,([\d:.]+),([\d:.]+),Cap", ass)
-    add("captions_present", bool(events), 20, f"{len(events)} caption events")
+    reel = clip.engine == "reels"
+    if reel:   # brand reels: on-screen text per slide, an honest script, enough slides
+        from .reels.script import ReelScript, Slide, campaign_facts, honesty_issues
+        slides = (clip.moment_breakdown or {}).get("script") or []
+        n_text = len(re.findall(r"Dialogue: 1,[^\n]*,(?:Body|Hook|Cta),", ass))
+        add("captions_present", n_text >= len(slides) > 0, 20, f"{n_text} text events for {len(slides)} slides")
+        add("reel_slides", 3 <= len(slides) <= 9, 10, f"{len(slides)} slides")
+        sc = ReelScript("qc", [Slide(x.get("text", ""), x.get("voice", ""), x.get("kind", "body")) for x in slides])
+        known = ((campaign.description or "") + " " + " ".join(campaign_facts(campaign))) if campaign else ""
+        issues = honesty_issues(sc, known)
+        add("reel_honest_script", not issues, 100, "; ".join(issues)[:200], mandatory=True)
+        events = []
+    else:
+        events = re.findall(r"Dialogue: 0,([\d:.]+),([\d:.]+),Cap", ass)
+        add("captions_present", bool(events), 20, f"{len(events)} caption events")
     if words and events:
         low_conf = sum(1 for x in words if x.get("p", 1) < 0.5) / len(words)
         add("caption_accuracy", low_conf < 0.15, 10, f"{low_conf:.0%} low-confidence words")
@@ -143,9 +156,10 @@ def run_qc(s: Session, clip: Clip, *, account_id: int | None = None) -> dict[str
     # --- content integrity
     first = (words[0]["w"] if words else "").lower().strip(",.")
     last = words[-1]["w"] if words else ""
-    add("starts_clean", first not in {"and", "but", "so", "or", "because", "which"}, 5, f"starts with '{first}'")
-    add("ends_on_sentence", bool(re.search(r"[.!?…]$", last)), 8, f"ends with '{last}'")
-    add("moment_quality", (clip.moment_score or 0) >= 35, 10, f"moment score {clip.moment_score}")
+    if not reel:       # cut-from-a-source checks; a reel is written, not cut
+        add("starts_clean", first not in {"and", "but", "so", "or", "because", "which"}, 5, f"starts with '{first}'")
+        add("ends_on_sentence", bool(re.search(r"[.!?…]$", last)), 8, f"ends with '{last}'")
+        add("moment_quality", (clip.moment_score or 0) >= 35, 10, f"moment score {clip.moment_score}")
 
     # --- rights & campaign compliance (mandatory)
     add("usage_rights_recorded", bool(src and src.rights), 100, (src.rights if src else "")[:120], mandatory=True)

@@ -76,6 +76,13 @@ Poprawki (sesja 10b):
 - Tempo montażu (słowa/s, % wyciętego czasu) jest analizowane w raportach wzrostu.
 - ClipForge renderuje szybciej niż v1: 8 s wobec 10,6 s na tym samym fragmencie.
 
+## Moduł rolek marek (sesja 11)
+Zbudowany (`factory/reels/`). Fabryka bierze teraz kampanie „slideshows”, „ugc-faceless” i „logo”.
+W bieżącej bazie to 17 kampanii, które wcześniej były pomijane.
+- Rolki powstają wyłącznie z faktów z briefu i pakietu marki. Brak fałszywych opinii i zmyślonych liczb pilnuje
+  obowiązkowa kontrola QC.
+- Lektor jest darmowy i offline, a opis zawsze zawiera `#ad`.
+
 ## Źródła
 - [Content Rewards: How Much Do Clippers Make](https://contentrewards.com/articles/how-much-do-clippers-make)
 - [Content Rewards: Clipping Data, Nov 2026 (707 kampanii)](https://contentrewards.com/articles/clipping-data)

@@ -147,6 +147,27 @@ więcej wyświetleń. Jeśli coś pójdzie nie tak, klip i tak powstanie starym 
 - `CLIP_ENGINE=v1` w `.env` — stary silnik;
 - `CLIP_ENGINE=v2` — nowy silnik.
 
+## Rolki dla marek (kampanie „slideshows” / „faceless”)
+Fabryka robi teraz także kampanie, w których nie tnie się cudzego wideo, tylko tworzy krótkie rolki o produkcie
+marki: slajdy z napisem, lektorem i wezwaniem do działania. Takie kampanie płacą podobnie jak klipy, ok. $1,3–1,5
+za 1000 wyświetleń. Twoja rola:
+1. Kiedy fabryka wybierze taką kampanię, dostaniesz wiadomość na Telegramie.
+2. Wrzuć do `data/inbox/<numer kampanii>/` albo przez panel **⚙ Konfiguracja → Wgraj**:
+   - **zdjęcia lub b-roll z pakietu marki** (link zwykle jest w briefie) — wymagane;
+   - opcjonalnie `logo.png` — będzie w prawym dolnym rogu;
+   - opcjonalnie dźwięk kampanii `.mp3`, jeśli marka go podaje.
+3. Jeśli brief jest krótki, wklej w panelu w polu **Fakty o produkcie** 3–5 zdań z pakietu marki, jedno na
+   linię. Rolki mówią tylko to, co jest w briefie i w faktach. Nie ma zmyślonych opinii („ja używam…”), liczb ani
+   obietnic: kontrola jakości odrzuca taki scenariusz.
+4. Reszta dzieje się sama:
+   - 3 różne rolki (lista, „czy wiesz że”, problem i rozwiązanie);
+   - darmowy lektor offline (głos na licencji CC0, pobiera się sam przy pierwszym użyciu, ok. 60 MB);
+   - `#ad` w opisie;
+   - osobne slajdy PNG, gdybyś wolał wrzucić karuzelę zdjęć.
+
+Kampanie „logo” (np. „dodaj nasze logo na klipy”): wrzuć `logo.png` do folderu kampanii, a każdy klip dostanie je
+automatycznie.
+
 ## Raporty i sterowanie
 - Raport dzienny o 8:00, tygodniowy w poniedziałek, miesięczny 1. dnia miesiąca (Telegram).
 - Telegram: `/zadania` (5 najcenniejszych rzeczy teraz), `/status`, `/report`, `/siec`, `/konta_nowe`, `/pause`,

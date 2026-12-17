@@ -99,12 +99,16 @@ def build_ass_v2(words: list[dict[str, Any]], duration: float, hook: str | None,
             txt = " ".join(_word(x, x is w) for x in g)
             lines.append(f"Dialogue: 1,{_ass_time(st)},{_ass_time(max(en, st + 0.05))},Cap,,0,0,0,,{pop}{txt}")
     if style.get("progress_bar", True) and duration > 0:
-        # thin bar that grows left→right: an animated rectangular clip over a full-width box
-        y, hgt = 1900, 12
-        box = f"{{\\p1}}m 0 0 l 1080 0 1080 {hgt} 0 {hgt}{{\\p0}}"
-        ms = int(duration * 1000)
-        lines.append(f"Dialogue: 2,{_ass_time(0)},{_ass_time(duration)},Bar,,0,0,0,,"
-                     f"{{\\an7\\pos(0,{y})\\1c&H000000&\\1a&H90&}}{box}")
-        lines.append(f"Dialogue: 2,{_ass_time(0)},{_ass_time(duration)},Bar,,0,0,0,,"
-                     f"{{\\an7\\pos(0,{y})\\1c{ACTIVE}\\clip(0,0,1,1920)\\t(0,{ms},\\clip(0,0,1080,1920))}}{box}")
+        lines += progress_bar_events(duration)
     return head + "\n".join(lines) + "\n"
+
+
+def progress_bar_events(duration: float, style_name: str = "Bar") -> list[str]:
+    """Thin bar that grows left→right: an animated rectangular clip over a full-width box (needs a `Bar` style)."""
+    y, hgt = 1900, 12
+    box = f"{{\\p1}}m 0 0 l 1080 0 1080 {hgt} 0 {hgt}{{\\p0}}"
+    ms = int(duration * 1000)
+    return [f"Dialogue: 2,{_ass_time(0)},{_ass_time(duration)},{style_name},,0,0,0,,"
+            f"{{\\an7\\pos(0,{y})\\1c&H000000&\\1a&H90&}}{box}",
+            f"Dialogue: 2,{_ass_time(0)},{_ass_time(duration)},{style_name},,0,0,0,,"
+            f"{{\\an7\\pos(0,{y})\\1c{ACTIVE}\\clip(0,0,1,1920)\\t(0,{ms},\\clip(0,0,1080,1920))}}{box}"]

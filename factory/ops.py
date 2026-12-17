@@ -93,7 +93,7 @@ def enqueue(s: Session, kind: str, payload: dict | None = None, *, run_at: dt.da
 
 # Long-running kinds (transcription/rendering/downloads) run in their own worker lane and get a longer
 # grace period before being considered abandoned by a crashed worker.
-HEAVY_KINDS = {"produce_clip", "fetch_source", "publish_auto"}   # uploads + processing waits
+HEAVY_KINDS = {"produce_clip", "produce_reel", "fetch_source", "publish_auto"}   # uploads + processing waits
 HEAVY_STALE_MIN = 360
 
 

@@ -124,7 +124,13 @@ def render(msg: str = "") -> str:
             f"<div class=note>{_esc(c.marketplace)}</div></td><td>{_esc(fmt_rate(c))}</td>"
             f"<td class=note>{'<br>'.join(f'<a href={chr(39)}{_esc(u)}{chr(39)} target=_blank rel=noopener>{_esc(u[:60])}</a>' for u in (c.source_links or [])[:4]) or 'zobacz brief'}</td>"
             f"<td><form method=post action='/upload/{c.id}' enctype='multipart/form-data'>"
-            f"<input type=file name=file accept='video/*' required> <button>Wgraj</button></form></td>"
+            f"<input type=file name=file accept='video/*,image/*,audio/*' required> <button>Wgraj</button>"
+            f"<div class=note>wideo, zdjęcia/b-roll marki, dźwięk; plik „logo.png” = logo na klipach</div></form>"
+            + (f"<form method=post action='/facts/{c.id}'><textarea name=facts rows=2 cols=28 "
+               f"placeholder='Fakty o produkcie z pakietu marki (1 na linię) — do rolek'></textarea>"
+               f" <button>Zapisz fakty</button></form>" if c.raw and set(c.raw.get('content_types') or [])
+               & {'slideshows', 'ugc-faceless'} else "")
+            + "</td>"
             f"<td><form method=post action='/source/{c.id}'><input name=url placeholder='https://drive.google.com/...' size=24>"
             f" <button>Pobierz</button></form></td></tr>"
             + _rules_row(c) for c in sel) or \
@@ -247,6 +253,26 @@ def telegram_detect(_: None = Depends(_auth_dep())):
 
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aac", ".ogg"}
+
+
+@router.post("/facts/{campaign_id}")
+async def facts(campaign_id: int, request: Request, _: None = Depends(_auth_dep())):
+    """Product facts for brand reels (only these and the brief may appear in a reel)."""
+    from ..ops import enqueue
+    text = str((await request.form()).get("facts", "")).strip()
+    if len(text) < 10:
+        return RedirectResponse("/s/setup?msg=Wpisz przynajmniej jeden fakt o produkcie.", status_code=303)
+    d = settings.data_dir / "inbox" / str(campaign_id)
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "FAKTY.txt"
+    with f.open("a", encoding="utf-8") as out:
+        out.write(text[:5000] + "\n")
+    with session() as s:
+        audit(s, "owner", "reel_facts_added", "campaign", campaign_id, chars=len(text))
+        enqueue(s, "produce_reel", {"campaign_id": campaign_id, "n": 3}, dedupe_key=f"reel:facts:{campaign_id}:{len(text)}")
+    return RedirectResponse("/s/setup?msg=Zapisano fakty — rolki powstaną automatycznie.", status_code=303)
 
 
 @router.post("/upload/{campaign_id}")
@@ -262,11 +288,15 @@ async def upload(campaign_id: int, request: Request, _: None = Depends(_auth_dep
         if c is None or f is None or not getattr(f, "filename", ""):
             return RedirectResponse("/s/setup?msg=Brak pliku albo kampanii.", status_code=303)
         ext = Path(f.filename).suffix.lower()
-        if ext not in VIDEO_EXT:
-            return RedirectResponse("/s/setup?msg=To nie jest plik wideo (mp4/mov/mkv/webm).", status_code=303)
+        if ext not in VIDEO_EXT | IMAGE_EXT | AUDIO_EXT:
+            return RedirectResponse("/s/setup?msg=Obsługiwane: wideo (mp4/mov/mkv/webm), zdjęcia (jpg/png/webp), "
+                                    "dźwięk (mp3/m4a/wav).", status_code=303)
         d = settings.data_dir / "inbox" / str(campaign_id)
         d.mkdir(parents=True, exist_ok=True)
         safe = "".join(ch for ch in Path(f.filename).stem if ch.isalnum() or ch in "-_")[:60] or "source"
+        if safe.lower() == "logo" and ext in IMAGE_EXT:
+            for old_logo in d.glob("logo.*"):
+                old_logo.unlink()
         dst = d / f"{safe}{ext}"
         with dst.open("wb") as out:
             while chunk := await f.read(1 << 20):
