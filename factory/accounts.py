@@ -79,6 +79,11 @@ def account_expected_views(s: Session, a: SocialAccount) -> float:
 
 
 def expected_value_per_post(s: Session, a: SocialAccount, c: Campaign) -> float:
+    from .campaigns import payable_share
+    return _ev_raw(s, a, c) * payable_share(c)
+
+
+def _ev_raw(s: Session, a: SocialAccount, c: Campaign) -> float:
     from .campaigns import clip_gross
     views = account_expected_views(s, a)
     rate = platform_cpm(c, a.platform)

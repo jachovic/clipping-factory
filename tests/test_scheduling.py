@@ -75,3 +75,33 @@ def test_silent_notifications_at_night(monkeypatch):
         assert notify.owner_sleeping()                           # 03:00 in Warsaw
     with mock.patch("factory.models.now", lambda: dt.datetime(2026, 7, 1, 12, 0)):
         assert not notify.owner_sleeping()
+
+
+def test_budget_runway_discounts_campaigns_about_to_run_out(s):
+    from factory import campaigns as camp
+    from factory.models import Campaign
+    c = Campaign(marketplace="content_rewards", external_id="b1", name="x", url="u", budget_available_usd=10000)
+    t0 = accounts.now() - dt.timedelta(days=2)
+    c.raw = {"budget_obs": [[t0.isoformat(timespec="minutes"), 10000.0],
+                            [accounts.now().isoformat(timespec="minutes"), 2000.0]]}
+    c.budget_available_usd = 2000
+    # burning $4000/day with $2000 left -> half a day of runway: most views of a new post won't be paid
+    assert abs(camp.budget_runway_days(c) - 0.5) < 0.05
+    assert camp.payable_share(c) < 0.2
+    c.raw = {"budget_obs": [[t0.isoformat(timespec="minutes"), 10000.0],
+                            [accounts.now().isoformat(timespec="minutes"), 9900.0]]}
+    c.budget_available_usd = 9900
+    assert camp.payable_share(c) > 0.99                      # ~200 days of runway
+    c.raw = {}
+    assert camp.payable_share(c) == 1.0                       # unknown: no discount
+
+
+def test_budget_observations_recorded_on_crawl(s):
+    from factory import campaigns as camp
+    from tests.test_core import _cd
+    seed(s)
+    c, _ = camp.upsert_campaign(s, _cd(external_id="rb", budget_available_usd=9000))
+    c, _ = camp.upsert_campaign(s, _cd(external_id="rb", budget_available_usd=8000))
+    assert [v for _, v in c.raw["budget_obs"]] == [9000.0, 8000.0]
+    c, _ = camp.upsert_campaign(s, _cd(external_id="rb", budget_available_usd=8000))
+    assert len(c.raw["budget_obs"]) == 2                     # unchanged within 6 h: not repeated

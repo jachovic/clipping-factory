@@ -119,3 +119,6 @@ Crayo API calls · Telegram live messages · Whop bounties · YouTube upload · 
 - Learned best hours: per platform and audience time zone, views relative to each account's own median, in 3-hour buckets.
   - The better half of the buckets is preferred once there are 40+ posts. 20% of slots keep exploring other hours.
 - Night-time Telegram messages are delivered silently.
+- Budget runway: remaining budget is recorded on every crawl, and the burn rate gives days until the budget runs out.
+  - Expected value per post and campaign scores are multiplied by the share of a new post's views that will still be paid (view half-life 2.5 days).
+  - Campaigns about to run dry stop attracting production.

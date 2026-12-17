@@ -145,6 +145,45 @@ def prefill_rules(c: Campaign) -> None:
         c.raw = {**(c.raw or {}), "source_window": r["window"]}
 
 
+# ------------------------------------------------------------------- budget runway
+VIEW_HALF_LIFE_D = 2.5     # short-form views: ~85% arrive within ~5 days of posting
+
+
+def record_budget(c: Campaign) -> None:
+    """Keep a short history of the remaining budget seen on each crawl (for the burn rate)."""
+    if c.budget_available_usd is None:
+        return
+    obs = list((c.raw or {}).get("budget_obs") or [])
+    t = now()
+    if obs:
+        last_t = dt.datetime.fromisoformat(obs[-1][0])
+        if obs[-1][1] == c.budget_available_usd and (t - last_t).total_seconds() < 6 * 3600:
+            return
+    obs.append([t.isoformat(timespec="minutes"), float(c.budget_available_usd)])
+    c.raw = {**(c.raw or {}), "budget_obs": obs[-40:]}
+
+
+def budget_runway_days(c: Campaign) -> float | None:
+    """Days until the campaign's budget runs out at its recent (<= 10 days) burn rate; None = unknown/not burning."""
+    obs = [(dt.datetime.fromisoformat(ts), v) for ts, v in (c.raw or {}).get("budget_obs") or []]
+    obs = [o for o in obs if o[0] >= now() - dt.timedelta(days=10)]
+    if len(obs) < 2:
+        return None
+    span_d = (obs[-1][0] - obs[0][0]).total_seconds() / 86400
+    burned = obs[0][1] - obs[-1][1]
+    if span_d < 0.5 or burned <= 0:
+        return None
+    return max(0.0, obs[-1][1]) / (burned / span_d)
+
+
+def payable_share(c: Campaign) -> float:
+    """Share of a new post's views that will still be paid before the budget is gone."""
+    r = budget_runway_days(c)
+    if r is None:
+        return 1.0
+    return max(0.05, min(1.0, 1 - math.exp(-r / VIEW_HALF_LIFE_D * math.log(2))))
+
+
 # ------------------------------------------------------------------- ingest
 def upsert_campaign(s: Session, d: CampaignData) -> tuple[Campaign, list[str]]:
     c = s.scalar(select(Campaign).where(Campaign.marketplace == d.marketplace,
@@ -156,6 +195,7 @@ def upsert_campaign(s: Session, d: CampaignData) -> tuple[Campaign, list[str]]:
         c = Campaign(**data)
         s.add(c)
         s.flush()
+        record_budget(c)
         s.add(CampaignEvent(campaign_id=c.id, kind="new", detail={"name": d.name}))
         events.append("new")
     else:
@@ -172,6 +212,7 @@ def upsert_campaign(s: Session, d: CampaignData) -> tuple[Campaign, list[str]]:
             elif v is not None and v != "" and v != []:
                 setattr(c, k, v)
         c.last_seen_at = now()
+        record_budget(c)
         if changes:
             kind = "closed" if changes.get("status", {}).get("new") in ("closed", "locked") else "changed"
             s.add(CampaignEvent(campaign_id=c.id, kind=kind, detail=changes))
@@ -464,7 +505,8 @@ def score_campaign(s: Session, c: Campaign, accounts: list[SocialAccount]) -> tu
     realized, n_posts = realized_per_post(s, c)
     if n_posts >= 5:   # proven on our own accounts: blend realized money per post into the value signal
         exp_net = _blend(realized, n_posts, exp_net, k=5)
-    b["expected_value"] = 20 * min(1.0, max(0.0, exp_net) / 5)
+    share = payable_share(c)          # budget about to run out -> later views won't be paid
+    b["expected_value"] = 20 * min(1.0, max(0.0, exp_net * share) / 5)
     # 3. remaining budget (10), log scale; $10k+ = full
     avail = c.budget_available_usd
     b["budget"] = 10 * min(1.0, math.log10(max(avail, 1)) / 4) if avail is not None else 3.0
