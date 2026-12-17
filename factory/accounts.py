@@ -160,50 +160,153 @@ def posting_window() -> tuple[str, int, int]:
     return tz, max(0, min(23, start)), max(1, min(24, end))
 
 
-def into_window(t: dt.datetime) -> dt.datetime:
-    """Move a naive-UTC time forward into the owner's posting window."""
+COUNTRY_TZ = {"US": "America/New_York", "CA": "America/Toronto", "GB": "Europe/London", "UK": "Europe/London",
+              "AU": "Australia/Sydney", "PL": "Europe/Warsaw", "DE": "Europe/Berlin", "FR": "Europe/Paris",
+              "ES": "Europe/Madrid", "MX": "America/Mexico_City", "BR": "America/Sao_Paulo", "IN": "Asia/Kolkata",
+              "PH": "Asia/Manila"}
+LANGUAGE_TZ = {"en": "America/New_York", "pl": "Europe/Warsaw", "de": "Europe/Berlin", "fr": "Europe/Paris",
+               "es": "America/Mexico_City", "pt": "America/Sao_Paulo", "it": "Europe/Rome", "hi": "Asia/Kolkata"}
+
+
+def auto_posts(a: SocialAccount | None) -> bool:
+    """Posts on this account are uploaded by the factory itself (so they can go out at night)."""
+    if a is None or a.publish_method != "api":
+        return False
+    from .autopublish import auto_capable
+    return auto_capable(a)
+
+
+def audience_tz(a: SocialAccount) -> str:
+    """Where this account's viewers live: explicit account geography, else its language's main market."""
+    geo = (a.geography or "").strip().upper()
+    if geo in COUNTRY_TZ:
+        return COUNTRY_TZ[geo]
+    if "/" in geo:                       # an IANA zone typed directly
+        return a.geography.strip()
+    return LANGUAGE_TZ.get((a.language or "en").lower(), posting_window()[0])
+
+
+def window_for(a: SocialAccount | None) -> tuple[str, int, int]:
+    """Manual accounts: the owner's waking window. Auto-publishing accounts: the audience's prime time
+    (AUDIENCE_POST_WINDOW, audience-local, default 11-23), whatever the hour is in Poland."""
+    if not auto_posts(a):
+        return posting_window()
+    import os
+    try:
+        start, end = (int(x) for x in os.environ.get("AUDIENCE_POST_WINDOW", "11-23").split("-"))
+    except ValueError:
+        start, end = 11, 23
+    return audience_tz(a), max(0, min(23, start)), max(1, min(24, end))
+
+
+def into_window(t: dt.datetime, a: SocialAccount | None = None, hours: set[int] | None = None) -> dt.datetime:
+    """Move a naive-UTC time forward into the account's posting window (and, when given, into the learned best
+    hours inside it)."""
     from zoneinfo import ZoneInfo
-    tzname, start, end = posting_window()
+    tzname, start, end = window_for(a)
     try:
         tz = ZoneInfo(tzname)
     except Exception:  # noqa: BLE001 - unknown zone / missing tzdata: don't block publishing
         return t
+    allowed = set(range(start, end))
+    if hours and allowed & hours:
+        allowed &= hours
     local = t.replace(tzinfo=dt.timezone.utc).astimezone(tz)
-    if start <= local.hour < end:
+    if local.hour in allowed:
         return t
-    day = local.date() if local.hour < start else local.date() + dt.timedelta(days=1)
-    nxt = dt.datetime(day.year, day.month, day.day, start, 0, tzinfo=tz)
-    return nxt.astimezone(dt.timezone.utc).replace(tzinfo=None)
+    probe = local.replace(minute=0, second=0, microsecond=0)
+    for _ in range(72):
+        probe = (probe + dt.timedelta(hours=1)).astimezone(tz)
+        if probe.hour in allowed:
+            return probe.astimezone(dt.timezone.utc).replace(tzinfo=None)
+    return t
 
 
-def _local_date(t: dt.datetime):
+def _local_date(t: dt.datetime, a: SocialAccount | None = None):
     from zoneinfo import ZoneInfo
-    tzname, _, _ = posting_window()
+    tzname = window_for(a)[0]
     try:
         return t.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(tzname)).date()
     except Exception:  # noqa: BLE001
         return t.date()
 
 
-def next_slot(s: Session, a: SocialAccount, min_gap_h: float = 3.0) -> dt.datetime:
-    """Next publish time for an account: inside the owner's window, >= min_gap_h after the previous post,
-    and never more posts on one (local) day than the account's daily cap (incl. warm-up caps)."""
+_BEST_CACHE: dict[tuple, tuple[float, set[int] | None]] = {}
+BUCKET_H = 3
+
+
+def best_hours(s: Session, a: SocialAccount, min_posts: int = 40, min_bucket: int = 6) -> set[int] | None:
+    """Learn when this platform's posts (on auto accounts, in the same audience time zone) get the most views.
+    Views are compared to each account's own median, so big accounts don't dominate. Returns the audience-local
+    hours of the better half of 3-hour buckets, or None while there is too little data (then: whole window)."""
+    import math
+    import time
+    from statistics import median
+    from zoneinfo import ZoneInfo
+    tzname = audience_tz(a)
+    key = (a.platform, tzname)
+    hit = _BEST_CACHE.get(key)
+    if hit and time.monotonic() - hit[0] < 600:
+        return hit[1]
+    cutoff_old, cutoff_new = now() - dt.timedelta(days=60), now() - dt.timedelta(hours=48)
+    rows = s.execute(select(Submission.account_id, Submission.published_at, Submission.views).where(
+        Submission.platform == a.platform, Submission.views.is_not(None),
+        Submission.published_at >= cutoff_old, Submission.published_at <= cutoff_new)).all()
+    accs = {x.id: x for x in s.scalars(select(SocialAccount).where(
+        SocialAccount.id.in_({r[0] for r in rows})))} if rows else {}
+    rows = [r for r in rows if accs.get(r[0]) is not None and auto_posts(accs[r[0]])
+            and audience_tz(accs[r[0]]) == tzname]
+    result = None
+    if len(rows) >= min_posts:
+        by_acc: dict[int, list[float]] = {}
+        for acc_id, _, v in rows:
+            by_acc.setdefault(acc_id, []).append(math.log1p(v))
+        base = {k: median(v) for k, v in by_acc.items()}
+        tz = ZoneInfo(tzname)
+        buckets: dict[int, list[float]] = {}
+        for acc_id, at, v in rows:
+            h = at.replace(tzinfo=dt.timezone.utc).astimezone(tz).hour
+            buckets.setdefault(h // BUCKET_H, []).append(math.log1p(v) - base[acc_id])
+        scored = sorted(((sum(v) / len(v), b) for b, v in buckets.items() if len(v) >= min_bucket), reverse=True)
+        if len(scored) >= 2:
+            keep = scored[:max(1, len(scored) // 2)]
+            result = {b * BUCKET_H + i for _, b in keep for i in range(BUCKET_H)}
+    _BEST_CACHE[key] = (time.monotonic(), result)
+    return result
+
+
+def next_slot(s: Session, a: SocialAccount, min_gap_h: float = 3.0, explore: float = 0.2) -> dt.datetime:
+    """Next publish time for an account: inside its window (owner's for manual accounts, audience prime time for
+    auto-publishing ones, narrowed to learned best hours except for an `explore` share of posts that keeps testing
+    other hours), >= min_gap_h after the previous post, and never more posts on one local day than the cap."""
+    import random
+    hours = None
+    if auto_posts(a) and random.random() >= explore:
+        hours = best_hours(s, a)
     last = s.scalar(select(func.max(Submission.scheduled_for)).where(Submission.account_id == a.id))
     t = now()
-    cand = into_window(max(t, last + dt.timedelta(hours=min_gap_h)) if last else t)
+    cand = into_window(max(t, last + dt.timedelta(hours=min_gap_h)) if last else t, a, hours)
     planned = [x for (x,) in s.execute(select(Submission.scheduled_for).where(
         Submission.account_id == a.id, Submission.scheduled_for >= t - dt.timedelta(days=1),
         Submission.status.not_in(["planned"])))]
     per_day: dict = {}
     for x in planned:
         if x is not None:
-            d = _local_date(x)
+            d = _local_date(x, a)
             per_day[d] = per_day.get(d, 0) + 1
     cap = daily_cap(a)
     for _ in range(60):                      # look ahead up to 60 days
-        if per_day.get(_local_date(cand), 0) < cap:
+        if per_day.get(_local_date(cand, a), 0) < cap:
             return cand
-        cand = into_window(cand.replace(hour=23, minute=59) + dt.timedelta(hours=1))   # roll to next day's window
+        # roll to the next local day's window
+        from zoneinfo import ZoneInfo
+        try:
+            tz = ZoneInfo(window_for(a)[0])
+            loc = cand.replace(tzinfo=dt.timezone.utc).astimezone(tz)
+            nxt = (loc.replace(hour=0, minute=0, second=0, microsecond=0) + dt.timedelta(days=1)).replace(tzinfo=None)
+            cand = into_window(nxt.replace(tzinfo=tz).astimezone(dt.timezone.utc).replace(tzinfo=None), a, hours)
+        except Exception:  # noqa: BLE001
+            cand = into_window(cand + dt.timedelta(days=1), a, hours)
     return cand
 
 

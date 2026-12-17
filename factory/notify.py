@@ -20,6 +20,14 @@ THROTTLE_MIN = {"discovery_broken": 720, "new_campaign": 30, "campaign_change": 
                 "earnings": 60, "payout": 0, "rejected_clip": 0, "low_budget": 180}
 
 
+def owner_sleeping() -> bool:
+    """Outside the owner's window (night): deliver silently — auto-publishing runs at US prime time."""
+    from .accounts import into_window
+    from .models import now
+    t = now()
+    return into_window(t) != t
+
+
 def submitted_button(submission_id: int) -> dict:
     """One-tap '✅ Zgłoszone' under a message — no typing /submitted <nr>."""
     return {"inline_keyboard": [[{"text": "✅ Zgłoszone w kampanii", "callback_data": f"sub:{submission_id}"}]]}
@@ -33,6 +41,7 @@ def telegram_send(text: str, chat_id: str | None = None, markup: dict | None = N
     try:
         r = httpx.post(f"https://api.telegram.org/bot{token}/sendMessage",
                        json={"chat_id": chat, "text": text[:4000], "disable_web_page_preview": True,
+                             "disable_notification": owner_sleeping(),
                              **({"reply_markup": markup} if markup else {})},
                        timeout=15)
         return r.status_code == 200
@@ -52,7 +61,8 @@ def telegram_send_video(path, caption: str) -> bool:
     try:
         with p.open("rb") as fh:
             r = httpx.post(f"https://api.telegram.org/bot{token}/sendVideo", timeout=300,
-                           data={"chat_id": chat, "caption": short, "supports_streaming": "true"},
+                           data={"chat_id": chat, "caption": short, "supports_streaming": "true",
+                                 "disable_notification": str(owner_sleeping()).lower()},
                            files={"video": (p.name, fh, "video/mp4")})
         if r.status_code != 200:
             return False

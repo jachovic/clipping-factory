@@ -111,3 +111,11 @@ Crayo API calls · Telegram live messages · Whop bounties · YouTube upload · 
   - The `detect_posts` job (every 30 min) finds hand-posted clips on API-connected accounts by caption and records them. Nothing needs pasting.
 - Telegram pairing: send the 6-digit code from the dashboard to the bot to become its owner. No ID lookup needed; the code rotates after 10 wrong guesses.
 - One-tap **✅ Zgłoszone** Telegram button on link confirmations, submission tasks and deadline reminders. Only the owner's taps count.
+
+## Session 9 — revenue optimisation
+- Audience-time publishing:
+  - Auto-publishing accounts post in their audience's local prime time (`AUDIENCE_POST_WINDOW`, default 11–23; en → New York, account geography overrides).
+  - Manual accounts keep the owner's 9–23 window.
+- Learned best hours: per platform and audience time zone, views relative to each account's own median, in 3-hour buckets.
+  - The better half of the buckets is preferred once there are 40+ posts. 20% of slots keep exploring other hours.
+- Night-time Telegram messages are delivered silently.
