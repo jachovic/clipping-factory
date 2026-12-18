@@ -85,6 +85,13 @@ do nich nie nadaje (Whisper na muzyce zgaduje słowa), więc ClipForge ma osobny
 - klip zaczyna się uderzenie przed dropem i kończy na końcu taktu, ujęcia zmieniają się co 2 takty;
 - dźwięk jest jednym ciągłym fragmentem, a QC sprawdza, czy cięcia leżą na takcie (`cut_on_beat`).
 
+## Klipy ze streamów i gier (sesja 14)
+W aktywnej bazie ~30 kampanii to gry i streamy (12 Streamer, 9 Gaming, 2 GTA, Twitch, Roblox). Niemal wszystkie to
+streamy z kamerką: maratony GTA 6, Fortnite, IShowSpeed, Lacy, Dylan Page. Standardem na TikToku jest układ
+„kamerka na górze, gra na dole”, więc ClipForge go teraz robi:
+- znajduje ramkę kamerki: stała, mała twarz i trwałe krawędzie overlayu na tle zmieniającej się gry;
+- składa klip 9:16, a gdy brief tego wymaga („must show Dylan”), QC sprawdza, czy streamer jest widoczny.
+
 ## Moduł rolek marek (sesja 11)
 Zbudowany (`factory/reels/`). Fabryka bierze teraz kampanie „slideshows”, „ugc-faceless” i „logo”.
 W bieżącej bazie to 17 kampanii, które wcześniej były pomijane.

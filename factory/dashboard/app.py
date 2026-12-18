@@ -56,7 +56,12 @@ def _edit_label(c) -> str:  # noqa: ANN001
     e = (c.moment_breakdown or {}).get("edit") or {}
     if not e:
         return ""
-    return f"{e.get('shots', 1)} shots, -{e.get('cut_s', 0):.1f} s, {e.get('framing', '')}"
+    extra = ""
+    if e.get("mode") in ("music", "action"):
+        extra = f", {e['mode']}" + (f" {e['bpm']:.0f} BPM" if e.get("bpm") else "")
+    framing = "facecam+gra" if e.get("layout") == "split" else e.get("framing", "")
+    return f"{e.get('shots', 1)} shots, -{e.get('cut_s', 0):.1f} s, {framing}{extra}"
+
 
 def auth(request: Request) -> None:
     """On the owner's own PC (loopback) no token is needed. From anywhere else DASHBOARD_TOKEN is required.

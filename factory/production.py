@@ -459,14 +459,21 @@ def produce_local(s: Session, src: SourceAsset, campaign: Campaign | None, n: in
     logo = campaign_logo(campaign.id) if campaign else None
     if logo:
         style = {**(style or {}), "logo": str(logo)}
+    # streams/gameplay: try the facecam-top / gameplay-bottom layout (only for gaming & streamer campaigns, so a
+    # podcast wide shot is never split; CLIP_LAYOUT=off disables it, =always tries it for every campaign)
+    from .engine.gaming import is_gaming, requires_streamer
+    env_layout = os.environ.get("CLIP_LAYOUT", "auto")
+    stream_like = bool(campaign) and (is_gaming(campaign) or requires_streamer(campaign))
+    layout = "auto" if env_layout == "always" or (env_layout != "off" and stream_like) else "off"
+    style = {**(style or {}), "layout": layout}
     for idx, m in enumerate(moments, 1):
         clip = Clip(campaign_id=campaign.id if campaign else None, source_id=src.id, engine="local",
                     start_s=m.start, end_s=m.end, moment_score=m.score, moment_breakdown=m.breakdown,
                     hook=m.hook, text=m.text, variant=variant, status="in_production")
         s.add(clip)
         s.flush()
-        # only ClipForge can overlay a logo or cut on beats; non-speech clips stay out of the engine experiment
-        clip.engine = "clipforge" if logo or mode != "speech" else choose_engine(s, clip.id)
+        # only ClipForge can overlay a logo, cut on beats or split a stream; those clips stay out of the A/B test
+        clip.engine = "clipforge" if logo or mode != "speech" or layout == "auto" else choose_engine(s, clip.id)
         s.commit()          # release the SQLite write lock before the long render (other lanes keep writing)
         out = settings.data_dir / "clips" / f"c{clip.campaign_id or 0}" / f"clip{clip.id}_{variant}.mp4"
         try:

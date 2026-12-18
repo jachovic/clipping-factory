@@ -176,6 +176,15 @@ def run_qc(s: Session, clip: Clip, *, account_id: int | None = None) -> dict[str
         add("brand_logo", has_logo, 100, "logo overlay" if has_logo else "campaign requires the brand logo",
             mandatory=True)
 
+    if not reel and campaign is not None:
+        from .engine.gaming import requires_streamer
+        if requires_streamer(campaign):    # "Clips must show Dylan": the streamer has to be clearly on screen
+            edit = (clip.moment_breakdown or {}).get("edit") or {}
+            big = edit.get("layout") == "split" or edit.get("framing") in ("crop", "fill")
+            add("streamer_visible", big, 15,
+                "facecam panel" if edit.get("layout") == "split" else
+                "speaker framed" if big else "streamer only small in the corner (no facecam box found)")
+
     # --- rights & campaign compliance (mandatory)
     add("usage_rights_recorded", bool(src and src.rights), 100, (src.rights if src else "")[:120], mandatory=True)
     if campaign:

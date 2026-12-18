@@ -396,3 +396,64 @@ New regression tests:
 - a synthetic tresillo kick (3+3+2) with backbeat at 128 BPM: the old tracker said 85.6 BPM, the new one says 128.5;
 - a long set with a 100 BPM song followed by a 140 BPM song: each window gets its own song's tempo.
 
+## Session 14: ClipForge for streams and gameplay
+
+### Why
+About 30 active campaigns are gaming or streamer campaigns, and nearly all of them are streams with a webcam
+overlay. Examples: Dylan Page's GTA VI marathon, Lacy/Clix GTA, the CORE Fortnite streams, IShowSpeed, KreekCraft,
+Emiru. Speech framing crops onto the face and loses the game. Blurred fit keeps the streamer tiny. The format that
+performs on TikTok/Shorts is facecam on top, gameplay below.
+
+### `factory/engine/gaming.py`
+- `find_facecam`:
+  - samples ~1 fps (≤ 60 s) at 640 px and runs OpenCV Haar faces;
+  - a facecam is a small face (< 20% of frame width) that stays put (≥ 40% of samples within 6% of the median);
+  - box sides are the most persistent straight edges near the face. Of the near-best lines the outermost wins,
+    because a webcam's static background has edges too. A corner cam uses the frame border, and otherwise a
+    default margin applies;
+  - guard: the area outside the box must keep changing (mean per-pixel temporal std ≥ 6 grey levels). A podcast
+    wide shot or a static room scored 0.7, the synthetic stream 19.6.
+- `split_geometry`:
+  - the top panel keeps the cam's aspect (520–860 px high) with a 3% inset that drops the overlay frame;
+  - the gameplay crop fills the rest and moves off the cam when it would show it twice.
+- `split_filter`: the FFmpeg chain (split → crop+scale ×2 → vstack). Punch-ins apply to the gameplay panel.
+- `requires_streamer`: briefs like "Clips must show Dylan", "include KreekCraft's overlay" or "facecam". Matches
+  2 live campaigns and no false hits on CTA/logo/hashtag rules.
+
+### Integration
+- `render_v2`:
+  - with `layout` not off and a 16:9 source, it looks for a facecam and uses mode `split`;
+  - the hook moves to the seam (`hook_margin_v`);
+  - edit facts gain `layout` and `facecam`.
+- `produce_local`:
+  - layout is `auto` only for gaming/streamer categories or briefs that require the streamer
+    (`CLIP_LAYOUT=always|off`);
+  - those clips always go through ClipForge.
+- `source_mode`: the campaign category decides first.
+  - Gaming/streamer categories → speech, or action if wpm < 40.
+  - The music hints lost "live", "audio" and "performance". They had sent the Dylan Page GTA marathon, Gattouz GTA,
+    CoinPoker and a lifestyle campaign to music mode.
+- QC: `streamer_visible` (penalty 15, advisory) when the brief requires the streamer and the clip only shows them
+  small.
+- Action-mode moments are clamped to the source length (short sources).
+- Dashboard "Edit" column shows `facecam+gra` and the music/action mode with BPM.
+
+### Verification
+- Synthetic stream: Game-of-Life gameplay 1920×1080 with a real face photo in a framed bottom-left box. Found all
+  4 borders. Box (0.0203, 0.6944, 0.2, 0.2667) vs truth (0.0208, 0.6963, 0.2, 0.2667). Detection takes ~2.6 s.
+- Rendered frames checked: clean cam panel, hook on the seam, captions over the gameplay.
+- Not tested on a real Twitch/YouTube VOD: those hosts are not reachable from this container.
+
+### Tests
+- `tests/test_gaming.py`: 8 tests. The Haar detector is monkeypatched so no face image is stored in the repo.
+  They cover:
+  - box accuracy;
+  - rejects for no, wandering and big faces;
+  - geometry;
+  - the split render and layout off;
+  - category-first source mode;
+  - requires_streamer;
+  - QC;
+  - end-to-end produce for GTA vs podcast.
+- Full suite: 163 passed.
+

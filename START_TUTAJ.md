@@ -155,6 +155,17 @@ Przy kampaniach muzycznych (np. nowa piosenka, koncert) i kampaniach z gier Clip
 - nie wstawia zgadywanego tekstu piosenki; słowa pokazuje tylko, gdy rozpoznanie jest pewne;
 - na górze wyświetla nazwę utworu/artysty z kampanii.
 
+### Klipy ze streamów i gier (nic nie musisz robić)
+W kampaniach z gier i streamerów (GTA 6, Fortnite, IShowSpeed, Lacy…) fabryka sama szuka **kamerki streamera**
+w rogu obrazu. Jeśli ją znajdzie, klip ma format znany z TikToka:
+- **na górze kamerka** (twarz streamera, bez rozciągania);
+- **na dole gra**, wykadrowana tak, żeby kamerka nie pojawiała się drugi raz;
+- hak na łączeniu obu części, napisy nad grą.
+
+Podcasty i zwykłe nagrania z jedną kamerą nigdy nie są tak dzielone (fabryka sprawdza, czy wokół kamerki naprawdę
+toczy się gra). Gdy brief wymaga, żeby streamer był widoczny („Clips must show Dylan”), kontrola jakości to
+sprawdza. Wyłączenie: `CLIP_LAYOUT=off` w `.env`; `CLIP_LAYOUT=always` próbuje dla wszystkich kampanii.
+
 Tryb wybiera się sam (po kategorii kampanii i ilości mowy). Jeśli się pomyli, w panelu przy zasadach kampanii
 wybierz z listy: **auto / mowa / muzyka / akcja-gra** i kliknij „Zapisz zasady”.
 

@@ -26,8 +26,10 @@ TEMPO_CENTER, TEMPO_SPREAD = 120.0, 0.6     # preferred tempo (BPM) and spread i
 PHASE_LOW_WEIGHT = 2.0
 DP_TIGHTNESS = 100.0
 MEL_BANDS, MEL_FMAX, MEL_FLOOR = 40, 5000.0, 1e-3
-MUSIC_HINTS = re.compile(r"\b(music|song|track|single|album|mv|music video|performance|live|tour|concert|dance|"
-                         r"choreo|lyrics?|dj|remix|sound campaign|audio|festival)\b", re.I)
+# strong music words only: "live", "audio" or "performance" also describe streams, podcasts and lifestyle clips
+MUSIC_HINTS = re.compile(r"\b(music|song|single|album|mv|music video|concert|tour|dance|choreo|lyrics?|dj|remix|"
+                         r"sound campaign|official (?:audio|sound)|festival)\b", re.I)
+MUSIC_CATEGORIES = re.compile(r"\b(music|sound campaign|sounds?)\b", re.I)
 ACTION_HINTS = re.compile(r"\b(gaming|gameplay|game|gta|trailer|esports|fps|match|highlights?|race|f1|sports?)\b",
                           re.I)
 
@@ -47,10 +49,19 @@ class Analysis:
 
 
 def source_mode(campaign: Any, words: list[dict[str, Any]], duration: float) -> str:
-    """'music' for music/performance campaigns, 'action' for gameplay/trailers with little talking, else 'speech'."""
-    text = " ".join(str(x or "") for x in (getattr(campaign, "category", ""), getattr(campaign, "name", ""),
+    """'music' for music/performance campaigns, 'action' for gameplay/trailers with little talking, else 'speech'.
+    The campaign's category decides first; description words only matter for generic categories."""
+    from .gaming import GAME_CATEGORIES
+    category = (getattr(campaign, "category", "") or "") if campaign else ""
+    text = " ".join(str(x or "") for x in (category, getattr(campaign, "name", ""),
                                             (getattr(campaign, "description", "") or "")[:400])) if campaign else ""
     wpm = len(words) / max(duration / 60, 0.1) if duration else 0
+    if MUSIC_CATEGORIES.search(category):
+        return "music"
+    if GAME_CATEGORIES.search(category):
+        # streams and gameplay (even "add this song to GTA clips": the source itself is gameplay; the official
+        # sound is added on the platform by the owner)
+        return "speech" if wpm >= 40 else "action"
     if MUSIC_HINTS.search(text) and not re.search(r"\b(podcast|interview|talk|stream(er)?)\b", text, re.I):
         return "music"
     if wpm < 40 and (ACTION_HINTS.search(text) or not campaign):
@@ -295,7 +306,7 @@ def detect(path: str, campaign: Any, words: list[dict[str, Any]], mode: str, n: 
     an = analysis or analyze(path)
     if an is None or len(an.rms) < FPS * min_len:
         return []
-    target = min(max_len, max(min_len, 20.0 if mode == "music" else 18.0))
+    target = min(max_len, max(min_len, 20.0 if mode == "music" else 18.0), len(an.rms) / FPS - 0.25)
     cands = sorted(score_windows(an, mode, target), key=lambda x: -x[0])
     chosen: list[Any] = []
     taken = list(exclude or [])

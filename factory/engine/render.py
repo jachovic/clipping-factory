@@ -17,9 +17,14 @@ def _even(x: float) -> int:
     return max(2, int(x) // 2 * 2)
 
 
-def _shot_video(i: int, sh: Shot, rel_a: float, rel_b: float, mode: str, w: int, h: int, fit_w: int, fit_h: int) -> str:
+def _shot_video(i: int, sh: Shot, rel_a: float, rel_b: float, mode: str, w: int, h: int, fit_w: int, fit_h: int,
+                split: dict[str, Any] | None = None) -> str:
     head = f"[v{i}in]trim=start={rel_a:.3f}:end={rel_b:.3f},setpts=PTS-STARTPTS,"
     z = sh.zoom
+    if mode == "split" and split:           # streamer facecam on top, gameplay below (punch-ins on the game)
+        from .gaming import split_filter
+        return (head.rstrip(",") + f"[v{i}t];" + split_filter(f"[v{i}t]", f"[v{i}s]", split, z) +
+                f";[v{i}s]setsar=1,fps={FPS},format=yuv420p[v{i}]")
     if mode == "crop":
         cw, ch = _even(h * 9 / 16 / z), _even(h / z)
         cw = min(cw, _even(w))
@@ -61,7 +66,20 @@ def render_v2(src_path: str, m: Moment, out_path: Path, *, hook: bool = True,
     else:
         segs, spoken = [(m.start, m.end)], [x for x in m.words if x["e"] > m.start and x["s"] < m.end]
     framing = style.get("framing", os.environ.get("CLIP_FRAMING", "auto"))
-    mode, shots = plan_shots(src_path, segs, w, h, punch_in=float(style.get("punch_in", 1.12)))
+    cam, split = None, None
+    if style.get("layout", os.environ.get("CLIP_LAYOUT", "auto")) != "off" and w / h >= 1.2:
+        from .gaming import find_facecam, split_geometry
+        cam = find_facecam(src_path, m.start, m.end, w, h)     # a streamer's webcam box over gameplay
+        if cam is not None:
+            split = split_geometry(cam, w, h)
+    if split:
+        punch = float(style.get("punch_in", 1.12))
+        mode, shots = "split", [Shot(a, b, None, punch if i % 2 and b - a >= 1.0 else 1.0)
+                                for i, (a, b) in enumerate(segs)]
+        # the hook sits on the seam between the two panels, captions stay over the gameplay
+        style = {**style, "hook_margin_v": max(60, split["top_h"] - 90)}
+    else:
+        mode, shots = plan_shots(src_path, segs, w, h, punch_in=float(style.get("punch_in", 1.12)))
     if framing == "fit" and mode == "crop":
         mode = "fit"
     dur = kept_duration(segs)
@@ -78,7 +96,7 @@ def render_v2(src_path: str, m: Moment, out_path: Path, *, hook: bool = True,
         parts.append(f"[0:a]asplit={n}" + "".join(f"[a{i}in]" for i in range(n)) if n > 1 else "[0:a]anull[a0in]")
     for i, sh in enumerate(shots):
         ra, rb = sh.start - m.start, sh.end - m.start
-        parts.append(_shot_video(i, sh, ra, rb, mode, w, h, fit_w, fit_h))
+        parts.append(_shot_video(i, sh, ra, rb, mode, w, h, fit_w, fit_h, split))
         if continuous:
             continue
         fade = min(0.02, (rb - ra) / 4)
@@ -112,4 +130,5 @@ def render_v2(src_path: str, m: Moment, out_path: Path, *, hook: bool = True,
             "punch_ins": sum(1 for x in shots if x.zoom > 1),
             "words_per_s": round(len(words) / dur, 2) if dur else 0.0,
             "pans": sum(1 for x in shots if len(x.track) > 1), "logo": bool(style.get("logo")),
-            "mode": src_mode, "bpm": (m.breakdown or {}).get("bpm", 0)}
+            "mode": src_mode, "bpm": (m.breakdown or {}).get("bpm", 0),
+            "layout": "split" if split else mode, "facecam": cam.as_list() if cam else None}
